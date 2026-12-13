@@ -235,9 +235,8 @@ component KeyCap inherits Rectangle {
     height: 22px;
     width: max(22px, cap.preferred-width + 14px);
     border-radius: Theme.radius-s;
-    background: Theme.raised;
-    border-width: 1px;
-    border-color: Theme.border;
+    // A filled cap: thin outlines break up into dots on curves in this renderer.
+    background: Theme.hover;
     cap := Label {
         text: root.text;
         font-size: 11.5px;
@@ -331,8 +330,6 @@ export component ShortcutsSheet inherits Rectangle {
         opacity: root.shown;
         background: Theme.popup;
         border-radius: Theme.radius-l;
-        border-width: 1px;
-        border-color: Theme.border;
         TouchArea { }
         body := VerticalLayout {
             padding: 24px;

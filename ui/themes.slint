@@ -63,8 +63,6 @@ component Chip inherits Rectangle {
     height: 32px;
     border-radius: 16px;
     background: root.active ? Theme.text : tap.has-hover ? Theme.hover : Theme.surface;
-    border-width: 1px;
-    border-color: root.active ? transparent : Theme.border;
     animate background { duration: 120ms; }
     Label {
         text: root.text;
@@ -85,9 +83,8 @@ component Swatch inherits Rectangle {
     callback clicked;
     height: 36px;
     border-radius: 18px;
-    background: tap.has-hover ? Theme.hover : Theme.surface;
-    border-width: root.active ? 2px : 1px;
-    border-color: root.active ? Theme.text : Theme.border;
+    // The chosen one is lighter rather than outlined: outlines break up on curves.
+    background: root.active ? Theme.raised.brighter(0.6) : tap.has-hover ? Theme.hover : Theme.surface;
     animate background { duration: 120ms; }
     HorizontalLayout {
         padding-left: 8px;
@@ -102,8 +99,6 @@ component Swatch inherits Rectangle {
                 height: 18px;
                 border-radius: 9px;
                 background: c;
-                border-width: 1.5px;
-                border-color: Theme.popup;
             }
         }
         Label {
@@ -127,6 +122,25 @@ component Tile inherits Rectangle {
     callback remove;
     private property <length> art: root.width * 0.6;
     height: root.art + 46px;
+    // The chosen or hovered card gets a ring: a filled shape a little bigger than
+    // the picture, behind it, which stays smooth where an outline would break up.
+    Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.width + 6px;
+        height: root.art + 6px;
+        border-radius: Theme.radius-l + 3px;
+        background: root.card.active ? Theme.text : tap.has-hover ? Theme.hover : transparent;
+        animate background { duration: 140ms; }
+    }
+    Rectangle {
+        x: -1px;
+        y: -1px;
+        width: root.width + 2px;
+        height: root.art + 2px;
+        border-radius: Theme.radius-l + 1px;
+        background: root.card.active || tap.has-hover ? Theme.background.with-alpha(1) : transparent;
+    }
     Image {
         x: 0;
         y: 0;
@@ -134,16 +148,6 @@ component Tile inherits Rectangle {
         height: root.art;
         source: root.card.thumb;
         image-fit: fill;
-    }
-    Rectangle {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.art;
-        border-radius: Theme.radius-l;
-        border-width: root.card.active ? 2px : 1px;
-        border-color: root.card.active ? Theme.text : tap.has-hover ? Theme.hover.with-alpha(0.6) : Theme.border;
-        animate border-color { duration: 140ms; }
     }
     Label {
         x: 2px;
@@ -291,8 +295,6 @@ export component ThemesView inherits Rectangle {
                 height: 84px;
                 border-radius: Theme.radius-l;
                 background: pick.has-hover ? Theme.hover : Theme.surface;
-                border-width: 1px;
-                border-color: Theme.border;
                 animate background { duration: 120ms; }
                 pick := TouchArea {
                     mouse-cursor: pointer;
@@ -360,8 +362,6 @@ export component ThemesView inherits Rectangle {
             Rectangle {
                 background: Theme.surface;
                 border-radius: Theme.radius-l;
-                border-width: 1px;
-                border-color: Theme.border;
                 VerticalLayout {
                     padding: 18px;
                     spacing: 16px;
@@ -435,10 +435,27 @@ export component ThemesView inherits Rectangle {
                                 for c[i] in ThemeStudio.custom: Rectangle {
                                     width: 34px;
                                     height: 34px;
-                                    border-radius: 17px;
-                                    background: c;
-                                    border-width: i == ThemeStudio.custom-pick ? 2.5px : 1px;
-                                    border-color: i == ThemeStudio.custom-pick ? Theme.text : Theme.border;
+                                    // The picked colour gets a ring of filled circles, which stay smooth.
+                                    Rectangle {
+                                        border-radius: self.width / 2;
+                                        background: i == ThemeStudio.custom-pick ? Theme.text : transparent;
+                                    }
+                                    Rectangle {
+                                        x: 3px;
+                                        y: 3px;
+                                        width: parent.width - 6px;
+                                        height: self.width;
+                                        border-radius: self.width / 2;
+                                        background: i == ThemeStudio.custom-pick ? Theme.popup : transparent;
+                                    }
+                                    Rectangle {
+                                        x: 5px;
+                                        y: 5px;
+                                        width: parent.width - 10px;
+                                        height: self.width;
+                                        border-radius: self.width / 2;
+                                        background: c;
+                                    }
                                     TouchArea {
                                         mouse-cursor: pointer;
                                         clicked => { ThemeStudio.action("custom-pick", "\{i}"); }

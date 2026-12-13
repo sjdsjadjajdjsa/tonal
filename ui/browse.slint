@@ -74,8 +74,6 @@ export component MixTile inherits Rectangle {
     preferred-width: 0px;
     height: 76px;
     border-radius: 16px;
-    border-width: 1px;
-    border-color: root.tint.with-alpha(0.22);
     // A solid tint: the software renderer rounds solid fills, but draws gradients square.
     background: root.tint.with-alpha(tap.has-hover ? 0.3 : 0.18);
     animate background { duration: Motion.on ? 160ms : 0ms; }

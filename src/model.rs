@@ -293,7 +293,7 @@ impl Default for Settings {
             eq_freqs: EQ_BANDS,
             eq_preamp: 0.0,
             headphone: None,
-            eq_preset: "Flat".into(),
+            eq_preset: "Original".into(),
             eq_saved: Vec::new(),
             eq_outputs: Default::default(),
             eq_per_output: true,

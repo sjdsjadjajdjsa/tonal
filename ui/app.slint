@@ -197,7 +197,7 @@ export component AppWindow inherits Window {
     in property <[string]> album-artists;
     in property <image> album-cover;
     in property <[float]> eq-gains;
-    in property <string> eq-preset: "Flat";
+    in property <string> eq-preset: "Original";
     in property <bool> eq-comparing;
     in property <string> eq-backdrop;
     in property <string> eq-fill;
@@ -490,8 +490,6 @@ export component AppWindow inherits Window {
                     clip: true;
                     background: ThemeStudio.on ? #00000057 : transparent;
                     border-radius: 16px;
-                    border-width: ThemeStudio.on ? 1px : 0px;
-                    border-color: Theme.border;
                     Reveal {
                     key: root.page + "/" + root.home-tab + "/" + root.local-view + "/" + root.heading;
                     delay: root.opened ? 0ms : 120ms;
@@ -519,10 +517,9 @@ export component AppWindow inherits Window {
                                     height: 34px;
                                     width: smart-row.preferred-width;
                                     border-radius: self.height / 2;
-                                    background: smart-tap.has-hover ? Theme.hover : root.smart-shuffle ? Theme.surface : transparent;
-                                    border-width: 1px;
-                                    border-color: root.smart-shuffle ? Theme.accent.with-alpha(0.45) : Theme.border;
-                                    animate background, border-color { duration: 120ms; }
+                                    // Filled, not outlined: thin outlines break up on curves here.
+                                    background: smart-tap.has-hover ? Theme.hover : root.smart-shuffle ? Theme.accent.with-alpha(0.22) : Theme.surface;
+                                    animate background { duration: 120ms; }
                                     smart-row := HorizontalLayout {
                                         padding-left: 12px;
                                         padding-right: 14px;
@@ -891,8 +888,6 @@ export component AppWindow inherits Window {
                     visible: !root.now-open;
                     background: Theme.panel;
                     border-radius: 16px;
-                    border-width: 1px;
-                    border-color: Theme.border;
                     clip: true;
                     Reveal {
                     key: root.panel;
@@ -1147,8 +1142,6 @@ export component AppWindow inherits Window {
         height: suggest-list.preferred-height;
         border-radius: Theme.radius-l;
         background: Theme.popup;
-        border-width: 1px;
-        border-color: Theme.border;
         drop-shadow-blur: 24px;
         drop-shadow-offset-y: 8px;
         drop-shadow-color: #00000080;
