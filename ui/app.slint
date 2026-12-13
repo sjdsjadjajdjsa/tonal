@@ -4,12 +4,13 @@ import { TrackList, TrackRow } from "track-list.slint";
 import { PlayerBar } from "player-bar.slint";
 import { SettingsView, SettingRow, LyricsView, LyricRow } from "views.slint";
 import { Dialog, Palette, PaletteItem, ShortcutsSheet } from "dialogs.slint";
-import { ArtistView, AlbumView, AlbumGrid, StatsView, CardRow, CardGrid, MixTile } from "browse.slint";
+import { ArtistView, AlbumView, AlbumGrid, StatsView, CardRow, CardGrid, MixTile, MixCard } from "browse.slint";
 import { EqPanel } from "equalizer.slint";
 import { NowPlayingView } from "now-playing.slint";
 import { ThemesView, ThemeStudio, ThemeCard, PaletteRow } from "themes.slint";
 
 import { WaveLook } from "visualizer.slint";
+import { ScrollView } from "scroll.slint";
 import { Notices, Notice } from "notices.slint";
 import { Ambient } from "ambient.slint";
 import { NowPanel } from "now-panel.slint";
@@ -236,6 +237,8 @@ export component AppWindow inherits Window {
     in property <[CardRow]> top-artists;
     in property <[CardRow]> top-albums;
     in property <[CardRow]> recent-albums;
+    in property <[CardRow]> home-mixes;
+    in property <[CardRow]> new-releases;
     in property <[PaletteItem]> palette-items;
     in-out property <bool> palette-open;
     callback palette-search(string);
@@ -279,9 +282,13 @@ export component AppWindow inherits Window {
     private property <bool> short;
     private property <bool> tiny;
     private property <int> panel-lines: 4;
+    private property <bool> short-mixes;
+    private property <bool> roomy;
     changed height => {
         root.short = root.height < 700px;
         root.tiny = root.height < 600px;
+        root.short-mixes = root.height < 640px;
+        root.roomy = root.height >= 900px;
         root.panel-lines = clamp(floor((root.height - 680px) / 46px), 4, 10);
     }
     changed panel => { root.update-wide(); }
@@ -773,42 +780,83 @@ export component AppWindow inherits Window {
                             }
                             Label { text: "Songs"; font-size: 16px; font-weight: 650; }
                         }
+                        // Rows above the songs, each only when the window is tall enough for it,
+                        // so the songs always keep room and nothing scrolls inside the page.
                         if root.page == "Home" && root.home-tab == 0: VerticalLayout {
                             vertical-stretch: 0;
-                            spacing: 14px;
-                            if !root.tiny: HorizontalLayout {
-                                spacing: 10px;
-                                MixTile {
-                                    title: "On repeat";
-                                    subtitle: "What you can't stop playing";
-                                    icon: Icons.repeat;
-                                    tint: #ff6b6b;
-                                    clicked => { root.go-page("On repeat"); }
+                            VerticalLayout {
+                                spacing: 14px;
+                                // Short windows: the extras step aside (they're in the sidebar too).
+                                if !root.tiny: HorizontalLayout {
+                                    spacing: 10px;
+                                    MixTile {
+                                        title: "On repeat";
+                                        subtitle: "What you can't stop playing";
+                                        icon: Icons.repeat;
+                                        tint: #ff6b6b;
+                                        clicked => { root.go-page("On repeat"); }
+                                    }
+                                    MixTile {
+                                        title: "Rediscover";
+                                        subtitle: "Favourites you haven't heard lately";
+                                        icon: Icons.sparkle;
+                                        tint: #8b7bff;
+                                        clicked => { root.go-page("Rediscover"); }
+                                    }
+                                    if !root.narrow: MixTile {
+                                        title: "Recently added";
+                                        subtitle: "New in your library";
+                                        icon: Icons.list-plus;
+                                        tint: #2ec4b6;
+                                        clicked => { root.go-page("Recently added"); }
+                                    }
                                 }
-                                MixTile {
-                                    title: "Rediscover";
-                                    subtitle: "Favourites you haven't heard lately";
-                                    icon: Icons.sparkle;
-                                    tint: #8b7bff;
-                                    clicked => { root.go-page("Rediscover"); }
+                                if root.home-mixes.length > 0 && !root.short-mixes: VerticalLayout {
+                                    vertical-stretch: 0;
+                                    spacing: 8px;
+                                    Label { text: "Made for you"; font-size: 16px; font-weight: 650; }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        // As many as fit a line without cutting names short; `slim` and `wide-list`
+                                        // follow the width, but aren't bound to it.
+                                        for i in min(root.home-mixes.length, root.wide-list && !root.slim ? 4 : 2): MixCard {
+                                            horizontal-stretch: 1;
+                                            card: root.home-mixes[i];
+                                            clicked => { root.open-card("mix", i); }
+                                        }
+                                    }
                                 }
-                                if !root.narrow: MixTile {
-                                    title: "Recently added";
-                                    subtitle: "New in your library";
-                                    icon: Icons.list-plus;
-                                    tint: #2ec4b6;
-                                    clicked => { root.go-page("Recently added"); }
+                                // Side by side, so a second row of covers doesn't push the songs off a short window.
+                                // Placed by hand: in a layout, a grid's width would depend on its own columns.
+                                if root.roomy: covers := Rectangle {
+                                    vertical-stretch: 0;
+                                    private property <bool> both: root.recent-albums.length > 0 && root.new-releases.length > 0;
+                                    private property <length> half: (self.width - 20px) / 2;
+                                    height: max(jump.preferred-height, fresh.preferred-height);
+                                    jump := CardGrid {
+                                        x: 0;
+                                        y: 0;
+                                        width: root.recent-albums.length == 0 ? 0 : covers.both ? covers.half : covers.width;
+                                        heading: "Jump back in";
+                                        cards: root.recent-albums;
+                                        max-rows: 1;
+                                        min-card: covers.both ? 130px : 150px;
+                                        open(i) => { root.open-card("recent-album", i); }
+                                    }
+                                    fresh := CardGrid {
+                                        x: covers.width - self.width;
+                                        y: 0;
+                                        width: root.new-releases.length == 0 ? 0 : covers.both ? covers.half : covers.width;
+                                        heading: "New from your artists";
+                                        cards: root.new-releases;
+                                        max-rows: 1;
+                                        min-card: 130px;
+                                        open(i) => { root.open-card("new-release", i); }
+                                    }
                                 }
                             }
-                            if root.recent-albums.length > 0 && !root.short: CardGrid {
-                                heading: "Jump back in";
-                                cards: root.recent-albums;
-                                max-rows: 1;
-                                min-card: 150px;
-                                open(i) => { root.open-card("recent-album", i); }
-                            }
-                            Label { text: "Recently played"; font-size: 16px; font-weight: 650; }
                         }
+                        if root.page == "Home" && root.home-tab == 0: Label { text: "Recently played"; font-size: 16px; font-weight: 650; }
                         if root.page == "Home" && root.home-tab == 2: StatsView {
                             vertical-stretch: 1;
                             min-height: 120px;

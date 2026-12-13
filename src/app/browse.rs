@@ -570,6 +570,9 @@ impl Controller {
         let Ok(index) = usize::try_from(index) else {
             return;
         };
+        if kind == "mix" {
+            return self.play_mix(index);
+        }
         if let Some(nav) = self.collection_target(kind, index) {
             self.go(nav);
             return;

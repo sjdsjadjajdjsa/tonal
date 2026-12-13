@@ -10,3 +10,6 @@
 
 # Intermediates of packaging/scenes/*.py (up to 19 MB); the JPEGs they render are kept.
 packaging/scenes/*.svg
+
+# Claude Code agent worktrees
+.claude/worktrees/

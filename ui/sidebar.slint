@@ -117,6 +117,8 @@ export component Sidebar inherits Rectangle {
             min-height: 0px;
             VerticalLayout {
                 // Room for the scroll bar when there is one, so it never sits on items.
+                // Held at the left: an element given a width is otherwise centred.
+                x: 0;
                 width: middle.visible-width - (middle.content-height > middle.visible-height ? 12px : 0px);
                 spacing: 2px;
                 if !root.compact: HorizontalLayout {

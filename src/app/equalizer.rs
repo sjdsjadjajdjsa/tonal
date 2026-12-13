@@ -31,8 +31,12 @@ pub const PRESETS: [(&str, [f64; 6]); 8] = [
 ];
 
 /// The presets' names before 0.12, and what they're called now.
-const RENAMED: [(&str, &str); 4] =
-    [("Flat", "Original"), ("Bass", "Bass boost"), ("Vocal", "Clear vocals"), ("Bright", "Sparkle")];
+const RENAMED: [(&str, &str); 4] = [
+    ("Flat", "Original"),
+    ("Bass", "Bass boost"),
+    ("Vocal", "Clear vocals"),
+    ("Bright", "Sparkle"),
+];
 
 /// Moves equalizers saved under the old preset names to the new ones.
 pub(super) fn rename_presets(settings: &mut Settings) -> bool {
