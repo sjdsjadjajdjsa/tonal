@@ -272,7 +272,17 @@ export component Scrubber inherits Rectangle {
     in property <bool> stretchy;
     callback changed(float);
     private property <float> drag;
-    private property <float> shown: touch.pressed ? root.drag : root.value;
+    /// The playhead glides between position updates instead of stepping once a
+    /// second. `value` comes in seconds while the song plays.
+    in property <bool> glide;
+    private property <float> ahead;
+    changed value => { root.ahead = 0; }
+    Timer {
+        interval: 33ms;
+        running: root.glide && root.playing && root.moving && !touch.pressed && root.ahead < 1;
+        triggered => { root.ahead = min(1, root.ahead + 0.033); }
+    }
+    private property <float> shown: touch.pressed ? root.drag : min(root.maximum, root.value + root.ahead);
     private property <float> ratio: root.maximum > 0 ? clamp(root.shown / root.maximum, 0, 1) : 0;
     private property <bool> engaged: touch.has-hover || touch.pressed;
     private property <bool> moving: Motion.on;
@@ -384,6 +394,28 @@ export component Scrubber inherits Rectangle {
                 x: root.half / 1px;
                 y: root.mid / 1px;
             }
+        }
+    }
+    // Held: a bubble over the knob shows the value, rising in with a spring.
+    in property <bool> show-value;
+    private property <bool> telling: root.show-value && touch.pressed;
+    private property <float> told: root.telling ? 1 : 0;
+    animate told { duration: !root.moving ? 0ms : root.telling ? 380ms : 200ms; easing: root.telling ? Ease.spring : ease-out; }
+    if root.told > 0.01: Rectangle {
+        width: 36px;
+        height: 22px;
+        x: clamp(root.played - self.width / 2, -6px, root.width - self.width + 6px);
+        y: root.mid - 32px + 8px * (1 - root.told);
+        opacity: min(1, root.told * 1.5);
+        border-radius: 11px;
+        background: Theme.text;
+        Text {
+            text: round(root.ratio * 100);
+            font-size: 11.5px;
+            font-weight: 700;
+            color: Theme.on-accent;
+            horizontal-alignment: center;
+            vertical-alignment: center;
         }
     }
     // The knob springs in on hover and swells while held.

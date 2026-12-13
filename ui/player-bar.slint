@@ -46,6 +46,53 @@ component PlayButton inherits Rectangle {
     }
 }
 
+/// The speaker, its sound waves fading in one by one as the volume rises, and a
+/// cross when muted. They follow the slider as you drag it.
+component VolumeButton inherits Rectangle {
+    in property <float> level;
+    in property <bool> enabled: true;
+    callback clicked;
+    private property <bool> moving: Motion.on;
+    private property <float> near: clamp(root.level / 12, 0, 1);
+    private property <float> far: clamp((root.level - 40) / 25, 0, 1);
+    private property <float> muted: root.level <= 0 ? 1 : 0;
+    animate near, far { duration: root.moving ? 160ms : 0ms; easing: ease-out; }
+    animate muted { duration: root.moving ? 220ms : 0ms; easing: Ease.spring; }
+    private property <color> tint: touch.has-hover ? Theme.text : Theme.muted;
+    private property <length> face: 17px * (touch.pressed && root.moving ? 0.84 : 1);
+    animate face { duration: root.moving ? 220ms : 0ms; easing: Ease.spring; }
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    opacity: root.enabled ? 1 : 0.35;
+    background: touch.pressed ? Theme.raised : touch.has-hover ? Theme.hover : transparent;
+    animate background { duration: 120ms; }
+    Icon { width: root.face; height: root.face; tint: root.tint; data: "M11 4.7a.7.7 0 0 0-1.2-.5L6.4 7.6A1.4 1.4 0 0 1 5.4 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.4a1.4 1.4 0 0 1 1 .4l3.4 3.4a.7.7 0 0 0 1.2-.5z"; }
+    // Each wave slides out a little as it appears.
+    Icon {
+        x: (root.width - self.width) / 2 - 1.5px * (1 - root.near * (1 - root.muted));
+        width: root.face; height: root.face; tint: root.tint;
+        opacity: root.near * (1 - root.muted);
+        data: "M16 9a5 5 0 0 1 0 6";
+    }
+    Icon {
+        x: (root.width - self.width) / 2 - 2px * (1 - root.far * (1 - root.muted));
+        width: root.face; height: root.face; tint: root.tint;
+        opacity: root.far * (1 - root.muted);
+        data: "M19.4 18.4a9 9 0 0 0 0-12.8";
+    }
+    Icon {
+        width: root.face; height: root.face; tint: root.tint;
+        opacity: root.muted;
+        data: "M22 9l-6 6 M16 9l6 6";
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component PlayerBar inherits Rectangle {
     in property <string> title;
     in property <string> artist;
@@ -96,6 +143,20 @@ export component PlayerBar inherits Rectangle {
         triggered => {
             self.running = false;
             root.song-in = true;
+        }
+    }
+    /// The cover loads a moment after the title changes: it fades in when it arrives.
+    private property <bool> cover-in: true;
+    changed art => {
+        root.cover-in = false;
+        cover-kick.running = true;
+    }
+    cover-kick := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.cover-in = true;
         }
     }
     callback open-album();
@@ -170,8 +231,8 @@ export component PlayerBar inherits Rectangle {
                 Artwork {
                     source: root.art;
                     size: 56px;
-                    opacity: root.song-in || !Motion.on ? 1 : 0.2;
-                    animate opacity { duration: root.song-in && Motion.on ? 420ms : 0ms; easing: Ease.arrive; }
+                    opacity: (root.song-in && root.cover-in) || !Motion.on ? 1 : 0.15;
+                    animate opacity { duration: root.song-in && root.cover-in && Motion.on ? 420ms : 0ms; easing: Ease.arrive; }
                     TouchArea {
                         enabled: root.has-track;
                         mouse-cursor: root.has-track ? pointer : default;
@@ -234,7 +295,7 @@ export component PlayerBar inherits Rectangle {
             HorizontalLayout {
                 spacing: 10px;
                 Label { text: root.elapsed; width: 40px; horizontal-alignment: right; font-size: 11px; color: Theme.muted; }
-                Scrubber { value: root.position; maximum: root.duration; wavy: true; playing: !root.paused; changed(v) => { root.seek(v); } }
+                Scrubber { value: root.position; maximum: root.duration; wavy: true; glide: true; playing: !root.paused; changed(v) => { root.seek(v); } }
                 total-box := Rectangle {
                     width: 40px;
                     // Until a song's length is known, "0:00" rather than a gap.
@@ -284,16 +345,15 @@ export component PlayerBar inherits Rectangle {
             }
             VerticalLayout {
                 alignment: center;
-                IconButton {
-                    icon: root.fixed-volume ? Icons.volume : root.volume <= 0 ? Icons.volume-off : root.volume < 50 ? Icons.volume-low : Icons.volume;
-                    icon-size: 17px;
+                VolumeButton {
+                    level: root.fixed-volume ? 100 : root.volume;
                     enabled: !root.fixed-volume;
                     clicked => { root.command("mute"); }
                 }
             }
             VerticalLayout {
                 alignment: center;
-                Scrubber { width: 84px; live: true; stretchy: true; enabled: !root.fixed-volume; value: root.fixed-volume ? 100 : root.volume; maximum: 100; changed(v) => { root.volume-change(v); } }
+                Scrubber { width: 84px; live: true; stretchy: true; show-value: true; enabled: !root.fixed-volume; value: root.fixed-volume ? 100 : root.volume; maximum: 100; changed(v) => { root.volume-change(v); } }
             }
             Rectangle { width: 6px; }
             VerticalLayout { alignment: center; IconButton { icon: Icons.mini; icon-size: 17px; clicked => { root.command("mini"); } } }
@@ -326,7 +386,7 @@ export component PlayerBar inherits Rectangle {
             VerticalLayout { alignment: center; IconButton { icon: Icons.next; filled: true; tint: Theme.text; size: 30px; icon-size: 15px; clicked => { root.command("next"); } } }
             VerticalLayout { alignment: center; IconButton { icon: root.repeat == "One" ? Icons.repeat-one : Icons.repeat; active: root.repeat != "Off"; size: 30px; icon-size: 15px; clicked => { root.command("repeat"); } } }
         }
-        Scrubber { value: root.position; maximum: root.duration; bar: 3px; wavy: true; playing: !root.paused; changed(v) => { root.seek(v); } }
+        Scrubber { value: root.position; maximum: root.duration; bar: 3px; wavy: true; glide: true; playing: !root.paused; changed(v) => { root.seek(v); } }
     }
 
     private property <length> sleep-right;

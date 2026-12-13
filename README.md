@@ -71,19 +71,30 @@ Stream YouTube Music, SoundCloud and Audius, play your own files and bring your 
 
 ## Screenshots
 
-![Living themes moving while a song plays: Northern lights, Misty pines on Now playing, Outrun, Sakura drift, the Themes gallery and City rain](docs/images/themes-reel.webp)
+![Living themes moving while a song plays: Northern lights, Christmas eve, Misty pines on Now playing, Golden hour, Low tide and City rain](docs/images/themes-reel.webp)
 
-<img src="docs/images/home.webp" alt="Home with recently played songs over the Liquid glass theme" width="49%"> <img src="docs/images/themes.webp" alt="The theme browser and customizer over the Outrun synthwave scene" width="49%">
-<img src="docs/images/artist.webp" alt="The Weeknd artist page over the Golden hour dunes scene" width="49%"> <img src="docs/images/album.webp" alt="Daft Punk Random Access Memories album page over Sakura drift" width="49%">
-<img src="docs/images/queue.webp" alt="A playlist playing with the queue panel open over City rain" width="49%"> <img src="docs/images/equalizer.webp" alt="The six band equalizer on the Bass preset over Lavender haze" width="49%">
+<img src="docs/images/home.webp" alt="Home with the album backdrop, the greeting, mixes made for you and the now playing panel" width="49%"> <img src="docs/images/nowplaying.webp" alt="The full now playing view with the cover and karaoke-style lyrics" width="49%">
+<img src="docs/images/artist.webp" alt="The Weeknd artist page over the Golden hour dunes" width="49%"> <img src="docs/images/album.webp" alt="Daft Punk Random Access Memories album page over Low tide" width="49%">
+<img src="docs/images/queue.webp" alt="The queue panel open over City rain" width="49%"> <img src="docs/images/equalizer.webp" alt="The equalizer on the Bass boost preset over Misty pines" width="49%">
 
 <details>
-<summary>Search, settings and the mini player</summary>
+<summary>Search, themes, settings and the mini player</summary>
 
-<img src="docs/images/search.webp" alt="Search results from YouTube Music for Daft Punk" width="49%"> <img src="docs/images/settings.webp" alt="Settings grouped into Playback and Library cards" width="49%">
-<img src="docs/images/mini.webp" alt="The mini player with artwork, controls, progress and the wave visualizer" width="49%">
+<img src="docs/images/search.webp" alt="Search for Daft Punk with the Top results row" width="49%"> <img src="docs/images/themes.webp" alt="The theme gallery over Golden hour" width="49%">
+<img src="docs/images/settings.webp" alt="Settings grouped into cards" width="49%"> <img src="docs/images/mini.webp" alt="The mini player with artwork, controls and the wavy seek bar" width="49%">
 
 </details>
+
+### Before and after
+
+The same songs in Tonal 0.11 and 0.12.
+
+| 0.11 | 0.12 |
+| :---: | :---: |
+| <img src="docs/images/compare-home-old.webp" alt="Home in Tonal 0.11"> | <img src="docs/images/compare-home-new.webp" alt="Home in Tonal 0.12, with the floating sidebar, the greeting and the now playing panel"> |
+| <img src="docs/images/compare-now-old.webp" alt="Now playing in Tonal 0.11"> | <img src="docs/images/compare-now-new.webp" alt="Now playing in Tonal 0.12, covering the window with the cover's colours"> |
+| <img src="docs/images/compare-eq-old.webp" alt="The equalizer in Tonal 0.11 on the Bass preset"> | <img src="docs/images/compare-eq-new.webp" alt="The equalizer in Tonal 0.12 on Bass boost, with friendlier preset names"> |
+| <img src="docs/images/compare-mini-old.webp" alt="The mini player in Tonal 0.11"> | <img src="docs/images/compare-mini-new.webp" alt="The mini player in Tonal 0.12, with the wavy seek bar"> |
 
 ## Install
 

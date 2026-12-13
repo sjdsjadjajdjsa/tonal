@@ -10,6 +10,9 @@ use parking_lot::Mutex;
 use slint::{ComponentHandle, Model};
 use std::{sync::Arc, time::Duration};
 
+/// Song rows show covers 40px across: decoded at twice that, they scale down cleanly.
+const ROW_ART: u32 = 80;
+
 pub use super::settings::parse_color;
 
 #[derive(Clone)]
@@ -89,7 +92,7 @@ impl Controller {
                     let this = this.clone();
                     async move {
                         let Some(url) = t.artwork_url else { return };
-                        if let Ok(pixels) = crate::artwork::load(&url, 96).await {
+                        if let Ok(pixels) = crate::artwork::load(&url, ROW_ART).await {
                             this.ui(move |w| {
                                 let model = if queue { w.get_queue() } else { w.get_tracks() };
                                 if let Some(mut row) =

@@ -199,6 +199,8 @@ fn month_start(ms: i64) -> i64 {
 }
 
 const CARD_ART: u32 = 240;
+/// Mix tiles' covers are 44px across.
+const MIX_ART: u32 = 88;
 const STATS_LIMIT: usize = 10;
 /// Albums in Home's "Jump back in" row.
 const HOME_ALBUMS: usize = 8;
@@ -312,7 +314,14 @@ impl Controller {
                 .for_each_concurrent(4, |(index, url)| {
                     let this = this.clone();
                     async move {
-                        let Ok(pixels) = crate::artwork::load_large(&url, CARD_ART, radius).await
+                        // Mix tiles show their cover small: decoded at twice that size, it
+                        // scales down cleanly instead of with jagged edges.
+                        let size = if list == "home-mixes" {
+                            MIX_ART
+                        } else {
+                            CARD_ART
+                        };
+                        let Ok(pixels) = crate::artwork::load_large(&url, size, radius).await
                         else {
                             return;
                         };

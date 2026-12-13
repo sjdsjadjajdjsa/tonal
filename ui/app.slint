@@ -798,10 +798,32 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
+                        // While searching: soft pulsing cards where the top results will be,
+                        // so the songs don't jump down when they arrive.
+                        if root.page == "Search" && root.query != "" && root.loading && root.search-top.length == 0 && !root.tiny: VerticalLayout {
+                            vertical-stretch: 0;
+                            spacing: 10px;
+                            Label { text: "Top results"; font-size: 16px; font-weight: 650; }
+                            HorizontalLayout {
+                                spacing: 14px;
+                                for i in 4: VerticalLayout {
+                                    spacing: 8px;
+                                    opacity: Motion.on ? 0.55 + 0.45 * sin((animation-tick() / 1ms * 0.3 - i * 60) * 1deg) : 0.7;
+                                    Rectangle { height: self.width; border-radius: i == 0 ? self.width / 2 : 12px; background: Theme.raised; }
+                                    Rectangle { height: 11px; width: 70%; border-radius: 5px; background: Theme.raised; }
+                                    Rectangle { height: 9px; width: 45%; border-radius: 4px; background: Theme.surface; }
+                                }
+                            }
+                            Label { text: "Songs"; font-size: 16px; font-weight: 650; }
+                        }
                         if root.page == "Search" && root.query != "" && root.search-top.length > 0 && !root.tiny: VerticalLayout {
                             vertical-stretch: 0;
                             spacing: 6px;
                             CardGrid {
+                                private property <float> arrived: 0;
+                                init => { self.arrived = 1; }
+                                opacity: Motion.on ? self.arrived : 1;
+                                animate opacity { duration: 320ms; easing: Ease.arrive; }
                                 heading: "Top results";
                                 cards: root.search-top;
                                 max-rows: 1;
