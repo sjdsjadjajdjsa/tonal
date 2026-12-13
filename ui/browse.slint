@@ -66,8 +66,10 @@ export component MixTile inherits Rectangle {
     in property <string> icon;
     in property <color> tint;
     callback clicked;
-    height: 68px;
-    border-radius: Theme.radius-l;
+    height: 76px;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: root.tint.with-alpha(0.22);
     background: @linear-gradient(120deg, root.tint.with-alpha(tap.has-hover ? 0.42 : 0.3) 0%, root.tint.with-alpha(tap.has-hover ? 0.14 : 0.07) 100%);
     animate background { duration: Motion.on ? 160ms : 0ms; }
     HorizontalLayout {

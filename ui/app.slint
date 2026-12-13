@@ -55,6 +55,8 @@ export component AppWindow inherits Window {
     in property <[Notice]> notices;
     /// The margin round the window and between its floating panels.
     out property <length> gap: 10px;
+    /// "Good morning" and so on, by the clock (src/app/mod.rs).
+    in property <string> greeting: "Welcome back";
     /// The now playing panel beside the page: on wide windows, while a song is on
     /// and no other panel is open.
     in property <image> now-panel-art;
@@ -553,6 +555,11 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
+                        if root.page == "Home": Label {
+                            text: root.greeting;
+                            font-size: 28px;
+                            font-weight: 750;
+                        }
                         if root.page == "Home": HorizontalLayout {
                             spacing: 12px;
                             Segmented {
@@ -947,10 +954,12 @@ export component AppWindow inherits Window {
         }
 
         if root.now-open && !root.mini: NowPlayingView {
-            x: root.slim ? 68px : 232px;
+            x: 0;
             y: 0;
-            width: root.width - self.x;
-            height: root.height - bar.height;
+            width: root.width;
+            height: bar.y - root.gap;
+            backdrop: root.ambient;
+            top-inset: root.titlebar-inset;
             init => {
                 root.stage-width = self.width;
                 root.stage-height = self.stage-height;

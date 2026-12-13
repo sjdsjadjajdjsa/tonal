@@ -33,6 +33,17 @@ use parking_lot::Mutex;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::sync::Arc;
 
+/// Home's heading, by the hour on this computer's clock.
+fn greeting() -> &'static str {
+    let ms = crate::library::now_ms() + crate::scenes::season::utc_offset_ms();
+    match ms.rem_euclid(86_400_000) / 3_600_000 {
+        5..=11 => "Good morning",
+        12..=17 => "Good afternoon",
+        18..=22 => "Good evening",
+        _ => "Late night listening",
+    }
+}
+
 /// The native window, once winit has made it: Windows' media controls need it.
 #[cfg(windows)]
 fn win32_hwnd(window: &slint::Window) -> Option<*mut std::ffi::c_void> {
@@ -165,6 +176,7 @@ pub fn run() -> anyhow::Result<()> {
     window.set_recent_albums(ModelRc::new(VecModel::<crate::CardRow>::default()));
     window.set_album_colors(settings.album_colors);
     window.set_ambient_on(settings.ambient);
+    window.set_greeting(greeting().into());
     settings::apply_festive(&window, settings.festive);
     window.global::<crate::Motion>().set_on(settings.motion);
     window
@@ -487,26 +499,32 @@ pub fn run() -> anyhow::Result<()> {
     // Before anything plays: "has this library played songs?" tells an update from
     // a first launch.
     app.whats_new();
+    // Suggestion cards wait a minute, so opening Tonal isn't met with them.
+    let c = app.clone();
+    slint::Timer::single_shot(std::time::Duration::from_secs(60), move || {
+        c.offer_promos(10)
+    });
     let c = app.clone();
     slint::Timer::single_shot(std::time::Duration::from_secs(6), move || {
         c.update_check(true);
         c.sync_offline();
-        c.star_card();
-        c.christmas_card();
         // Tonal can stay open for weeks, so look again once a day. The clock is
         // read each hour, as a sleeping Mac pauses timers but not the date.
         let c = c.clone();
         tokio::spawn(async move {
             let mut last = std::time::SystemTime::now();
             let mut december = crate::scenes::season::christmas();
+            let c2 = c.clone();
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
+                c2.ui(|w| w.set_greeting(greeting().into()));
                 // December came or went while Tonal stayed open.
                 if crate::scenes::season::christmas() != december {
                     december = !december;
                     let on = c.state.lock().settings.festive;
                     c.ui(move |w| settings::apply_festive(&w, on));
-                    c.christmas_card();
+                    let offer = c.clone();
+                    c.ui(move |_| offer.offer_promos(10));
                 }
                 let now = std::time::SystemTime::now();
                 if now.duration_since(last).unwrap_or_default().as_secs() >= 24 * 60 * 60 {

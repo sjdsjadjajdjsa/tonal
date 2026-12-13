@@ -204,8 +204,12 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
                     }
                     if let Some(c) = cover {
                         w.set_now_art(slint::Image::from_rgba8(c.clone()));
-                        w.set_now_panel_art(slint::Image::from_rgba8(c));
+                        w.set_now_panel_art(slint::Image::from_rgba8(c.clone()));
+                        w.set_now_big_art(slint::Image::from_rgba8(c));
                     }
+                    w.set_now_artists(slint::ModelRc::new(slint::VecModel::from(vec![
+                        slint::SharedString::from("Test artist"),
+                    ])));
                 });
             });
         }

@@ -76,6 +76,8 @@ impl Notice {
 pub struct Notices {
     shown: Vec<(i32, Notice)>,
     next: i32,
+    /// A suggestion card was offered this launch.
+    promo_done: bool,
 }
 
 /// Icon paths for notices, the same drawings as `Icons` in ui/theme.slint.
@@ -88,6 +90,8 @@ pub mod icons {
 }
 
 const MOST: usize = 3;
+/// How long a suggestion card stays if it's left alone.
+const PROMO_SECS: u64 = 20;
 
 pub const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 pub const PROFILE: &str = "https://github.com/sjdsjadjajdjsa";
@@ -120,49 +124,88 @@ impl Controller {
         self.sync_notices();
     }
 
-    /// Shows the "Enjoying Tonal?" card when it's due.
-    pub fn star_card(&self) {
+    /// Offers at most one suggestion card (the Christmas theme, or a GitHub star)
+    /// per launch, and only when nothing else is showing and you're not in the full
+    /// now playing view or the mini player. Runs on the UI thread; tries again a
+    /// minute later while it can't.
+    pub fn offer_promos(&self, tries: u32) {
+        if self.state.lock().notices.promo_done {
+            return;
+        }
+        let busy = !self.state.lock().notices.shown.is_empty()
+            || self
+                .window
+                .upgrade()
+                .is_some_and(|w| w.get_now_open() || w.get_mini());
+        if busy {
+            if tries > 0 {
+                let this = self.clone();
+                slint::Timer::single_shot(std::time::Duration::from_secs(60), move || {
+                    this.offer_promos(tries - 1)
+                });
+            }
+            return;
+        }
+        let shown = self.christmas_card() || self.star_card();
+        self.state.lock().notices.promo_done = shown;
+    }
+
+    /// A suggestion card that goes away on its own if left alone.
+    fn promo(&self, notice: Notice) {
+        let key = notice.key;
+        self.notify(notice);
+        let this = self.clone();
+        slint::Timer::single_shot(std::time::Duration::from_secs(PROMO_SECS), move || {
+            this.unnotify(key)
+        });
+    }
+
+    /// The "Enjoying Tonal?" card when it's due; true if it showed.
+    fn star_card(&self) -> bool {
         let (plays, first) = self.library.listening();
         let now = crate::library::now_ms();
         {
             let mut s = self.state.lock();
             if !star_due(&s.settings, plays, first, now) {
-                return;
+                return false;
             }
             s.settings.star_card_shown += 1;
             s.settings.star_card_at = now;
         }
         self.save_settings();
-        self.notify(
+        self.promo(
             Notice::new("star", icons::STAR, "Enjoying Tonal?")
                 .body("Tonal is free and open source. A star on GitHub helps other people find it.")
                 .primary("Star on GitHub", Action::OpenAndDone(REPO))
                 .secondary("Follow", Action::OpenAndDone(PROFILE)),
         );
+        true
     }
 
-    /// In December, once a year: the Christmas theme, for anyone not using it.
-    pub fn christmas_card(&self) {
+    /// In December, once a year, the Christmas theme for anyone not already using
+    /// it, and not on someone's first day with Tonal; true if it showed.
+    fn christmas_card(&self) -> bool {
         use crate::scenes::season;
-        if !season::christmas() {
-            return;
+        if !season::christmas() || self.library.listening().0 == 0 {
+            return false;
         }
         let year = season::this_year();
         {
             let mut s = self.state.lock();
-            let wearing = s.settings.theme.scene == crate::scenes::Scene::Winter;
+            let wearing = s.settings.theme.scene.kept() == crate::scenes::Scene::Winter;
             if s.settings.christmas_offered == year || wearing {
-                return;
+                return false;
             }
             s.settings.christmas_offered = year;
         }
         self.save_settings();
-        self.notify(
+        self.promo(
             Notice::new("christmas", icons::SNOW, "It's Christmas season")
                 .body("Snow falling over a misty pine forest. Try the Christmas eve theme?")
                 .primary("Try it", Action::Theme("Christmas eve"))
                 .secondary("Not now", Action::Close),
         );
+        true
     }
 
     /// Settings, About.

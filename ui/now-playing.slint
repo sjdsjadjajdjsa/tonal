@@ -22,24 +22,40 @@ export component NowPlayingView inherits Rectangle {
     in property <string> wave-line;
     in property <bool> wave-resting: true;
     in property <color> accent: Theme.text;
+    /// The cover blurred, behind everything (the album backdrop, src/artwork.rs).
+    in property <image> backdrop;
+    /// Room for the window's own buttons at the top (macOS).
+    in property <length> top-inset;
     out property <length> stage-height: clamp(root.height * 0.3, 120px, 240px);
-    out property <length> art-size: max(120px, min(root.column-width * 0.8, root.height - root.top - root.stage-height * 0.6 - 134px, 400px));
+    out property <length> art-size: max(120px, min(root.column-width * 0.82, root.height - root.top - root.stage-height * 0.5 - 134px, 460px));
     callback close();
     callback open-artist(int);
     callback open-album();
     callback seek(float);
 
-    private property <length> top: 68px;
-    private property <length> pad-left: root.slim ? 22px : 32px;
-    private property <length> pad-right: root.slim ? 18px : 28px;
+    private property <length> top: 60px + root.top-inset;
+    private property <length> pad-left: root.slim ? 28px : 56px;
+    private property <length> pad-right: root.slim ? 24px : 48px;
     private property <bool> side: root.lyrics.length > 0 && root.lyrics[0].time >= 0 && root.width >= 860px;
-    private property <length> lyrics-width: root.side ? min(400px, (root.width - root.pad-left - root.pad-right) * 0.42) : 0px;
+    private property <length> lyrics-width: root.side ? min(520px, (root.width - root.pad-left - root.pad-right) * 0.46) : 0px;
     private property <length> column-width: root.width - root.pad-left - root.pad-right - (root.side ? root.lyrics-width + 32px : 0px);
     private property <float> shown: 0;
     init => { root.shown = 1; }
     animate shown { duration: 180ms; easing: ease-out; }
     opacity: root.shown;
 
+    // It covers the whole window: nothing underneath takes clicks.
+    TouchArea { }
+    // The cover, blurred and darkened, fills the view; the theme's own background
+    // shows when there's none.
+    Rectangle { background: Theme.background; }
+    Image {
+        width: root.width;
+        height: root.height;
+        source: root.backdrop;
+        image-fit: fill;
+    }
+    Rectangle { background: #00000040; }
     /// A soft glow in the cover's colour behind the art.
     Rectangle {
         width: root.width;
@@ -152,7 +168,7 @@ export component NowPlayingView inherits Rectangle {
 
     IconButton {
         x: root.width - root.pad-right - self.width;
-        y: 24px + (44px - self.height) / 2;
+        y: 18px + root.top-inset;
         icon: Icons.down;
         clicked => { root.close(); }
     }

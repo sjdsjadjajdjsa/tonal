@@ -36,7 +36,7 @@ pub fn this_year() -> i32 {
 }
 
 /// How far local time is ahead of UTC. Windows falls back to UTC, hours off at most.
-fn utc_offset_ms() -> i64 {
+pub fn utc_offset_ms() -> i64 {
     #[cfg(unix)]
     {
         // SAFETY: localtime_r writes only into `tm`, which outlives the call.
