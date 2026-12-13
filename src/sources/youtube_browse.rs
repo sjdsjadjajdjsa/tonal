@@ -295,6 +295,75 @@ pub(super) async fn find_artist(name: &str) -> Result<Option<ArtistRef>> {
     )
 }
 
+/// Artists matching `query`, best first, with their photos.
+pub(super) async fn search_artists(query: &str, limit: usize) -> Result<Vec<ArtistCard>> {
+    let response = post(
+        "search",
+        json!({"context": context(), "query": query, "params": ARTISTS}),
+    )
+    .await?;
+    Ok(
+        nodes(&response["contents"], "musicResponsiveListItemRenderer")
+            .into_iter()
+            .filter_map(|item| {
+                Some(ArtistCard {
+                    artist: ArtistRef {
+                        source: SourceKind::YouTube,
+                        name: title(item),
+                        id: Some(item_id(item, "UC")?),
+                    },
+                    image_url: thumbnail(&item["thumbnail"]["musicThumbnailRenderer"]["thumbnail"]),
+                })
+            })
+            .take(limit)
+            .collect(),
+    )
+}
+
+/// Albums and singles matching `query`, best first.
+pub(super) async fn search_albums(query: &str, limit: usize) -> Result<Vec<AlbumRef>> {
+    let response = post(
+        "search",
+        json!({"context": context(), "query": query, "params": ALBUMS}),
+    )
+    .await?;
+    Ok(
+        nodes(&response["contents"], "musicResponsiveListItemRenderer")
+            .into_iter()
+            .filter_map(|item| album_ref(item, ""))
+            .take(limit)
+            .collect(),
+    )
+}
+
+/// What YouTube Music suggests for a search being typed.
+pub(super) async fn suggestions(query: &str) -> Result<Vec<String>> {
+    let response = post(
+        "music/get_search_suggestions",
+        json!({"context": context(), "input": query}),
+    )
+    .await?;
+    Ok(parse_suggestions(&response))
+}
+
+fn parse_suggestions(response: &Value) -> Vec<String> {
+    nodes(response, "searchSuggestionRenderer")
+        .into_iter()
+        .map(|s| {
+            s["suggestion"]["runs"]
+                .as_array()
+                .map(|runs| {
+                    runs.iter()
+                        .filter_map(|r| r["text"].as_str())
+                        .collect::<String>()
+                })
+                .unwrap_or_default()
+        })
+        .filter(|s| !s.trim().is_empty())
+        .take(6)
+        .collect()
+}
+
 pub(super) async fn find_album(title: &str, artist: &str) -> Result<Option<AlbumRef>> {
     let response = post(
         "search",
@@ -319,6 +388,45 @@ pub(super) async fn find_album(title: &str, artist: &str) -> Result<Option<Album
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `cargo test live_search -- --ignored --nocapture`
+    #[test]
+    #[ignore = "needs the network"]
+    fn live_search() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let s = suggestions("daft pu").await.unwrap();
+            let a = search_artists("daft punk", 4).await.unwrap();
+            let b = search_albums("daft punk", 4).await.unwrap();
+            println!("suggestions {s:?}");
+            println!(
+                "artists {:?}",
+                a.iter()
+                    .map(|c| (&c.artist.name, c.image_url.is_some()))
+                    .collect::<Vec<_>>()
+            );
+            println!(
+                "albums {:?}",
+                b.iter()
+                    .map(|r| (&r.title, &r.artist, &r.year))
+                    .collect::<Vec<_>>()
+            );
+            assert!(!s.is_empty() && !a.is_empty() && !b.is_empty());
+        });
+    }
+
+    #[test]
+    fn reads_search_suggestions() {
+        let response = json!({"contents": [{"searchSuggestionsSectionRenderer": {"contents": [
+            {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "daft "}, {"text": "punk", "bold": true}]}}},
+            {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "daft punk get lucky"}]}}},
+            {"historySuggestionRenderer": {"suggestion": {"runs": [{"text": "not a suggestion"}]}}}
+        ]}}]});
+        assert_eq!(
+            parse_suggestions(&response),
+            ["daft punk", "daft punk get lucky"]
+        );
+    }
 
     #[test]
     fn album_tracks_inherit_header_without_losing_order_or_duration() {

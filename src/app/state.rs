@@ -35,6 +35,8 @@ pub struct State {
     pub skipped_now: std::collections::HashSet<String>,
     /// The song that last played to its end, so moving on from it isn't a skip.
     pub finished: Option<String>,
+    /// The artists and albums the last search found, in its "Top results" row.
+    pub found: Vec<super::browse::Nav>,
     /// The cover behind the album backdrop, so songs from one album keep it.
     pub ambient_url: Option<String>,
     /// The release page for the notes dialog's "View on GitHub".
@@ -82,6 +84,7 @@ impl State {
             notices: Default::default(),
             notes_page: String::new(),
             ambient_url: None,
+            found: Vec::new(),
             autoplay_ids: Default::default(),
             skipped_now: Default::default(),
             finished: None,

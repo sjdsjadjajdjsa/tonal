@@ -236,6 +236,8 @@ pub struct Settings {
     pub festive: bool,
     /// The year the Christmas theme was last offered, so it's offered once a year.
     pub christmas_offered: i32,
+    /// The last searches, newest first, offered when the search box is empty.
+    pub recent_searches: Vec<String>,
     /// mpv audio device name; empty is the system default.
     pub audio_device: String,
     pub replaygain: bool,
@@ -301,6 +303,7 @@ impl Default for Settings {
             ambient: true,
             festive: true,
             christmas_offered: 0,
+            recent_searches: Vec::new(),
             audio_device: String::new(),
             replaygain: true,
             bit_perfect: false,

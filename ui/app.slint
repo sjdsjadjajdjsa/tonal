@@ -52,6 +52,17 @@ export component AppWindow inherits Window {
     in property <string> heading: "Home";
     in-out property <string> status;
     in property <[Notice]> notices;
+    /// Search: YouTube Music's suggestions while typing, your recent searches, and
+    /// the artists and albums above the songs.
+    in property <[string]> suggestions;
+    in property <[string]> recent-searches;
+    in property <[CardRow]> search-top;
+    callback suggest(string);
+    callback forget-search(int);
+    // Where the search box is, so the suggestions can hang under it.
+    private property <length> search-x;
+    private property <length> search-y;
+    private property <length> search-w;
     /// The Classic look's album backdrop (src/artwork.rs `ambient`).
     in property <image> ambient;
     in property <bool> ambient-on: true;
@@ -245,6 +256,18 @@ export component AppWindow inherits Window {
         : root.page == "Recently added" ? "Songs you like, download or save show up here"
         : root.page == "Playlist" ? "Empty playlist"
         : "";
+
+    // Suggestions come quicker than results: a short pause in typing is enough.
+    suggest-pause := Timer {
+        interval: 160ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.suggestions-shown = true;
+            root.suggest(root.query);
+        }
+    }
+    in-out property <bool> suggestions-shown;
 
     debounce := Timer {
         interval: 450ms;
@@ -453,11 +476,21 @@ export component AppWindow inherits Window {
                         }
                         if root.page == "Search": HorizontalLayout {
                             spacing: 12px;
-                            TextField {
+                            search-field := TextField {
                                 in property <int> request: root.search-focus;
                                 changed request => { self.focus(); }
                                 changed focused => { root.typing = self.focused; }
-                                init => { self.focus(); }
+                                init => {
+                                    self.focus();
+                                    root.search-x = self.absolute-position.x;
+                                    root.search-y = self.absolute-position.y + self.height;
+                                    root.search-w = self.width;
+                                }
+                                changed width => {
+                                    root.search-x = self.absolute-position.x;
+                                    root.search-y = self.absolute-position.y + self.height;
+                                    root.search-w = self.width;
+                                }
                                 max-width: 560px;
                                 min-width: 160px;
                                 height: 44px;
@@ -468,10 +501,14 @@ export component AppWindow inherits Window {
                                 edited => {
                                     debounce.running = false;
                                     debounce.running = true;
+                                    suggest-pause.running = false;
+                                    suggest-pause.running = true;
                                 }
                                 accepted(text) => {
                                     debounce.running = false;
+                                    suggest-pause.running = false;
                                     root.search(text);
+                                    root.suggestions-shown = false;
                                 }
                             }
                             if !root.narrow: VerticalLayout {
@@ -563,6 +600,51 @@ export component AppWindow inherits Window {
                             menu-action(a) => { root.menu-action(a); }
                             add-playlist(id) => { root.add-playlist(id); }
                             artist(i, w) => { root.open-artist("tracks", i, w); }
+                        }
+                        if root.page == "Search" && root.query == "" && root.recent-searches.length > 0: VerticalLayout {
+                            spacing: 2px;
+                            HorizontalLayout {
+                                height: 40px;
+                                Label { text: "Recent searches"; font-size: 16px; font-weight: 650; vertical-alignment: center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                VerticalLayout { alignment: center; Button { text: "Clear"; clicked => { root.forget-search(-1); } } }
+                            }
+                            for q[i] in root.recent-searches: Rectangle {
+                                height: 40px;
+                                border-radius: Theme.radius-m;
+                                background: recent-tap.has-hover ? Theme.surface : transparent;
+                                animate background { duration: 120ms; }
+                                recent-tap := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.query = q;
+                                        root.search(q);
+                                    }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 4px;
+                                    spacing: 12px;
+                                    VerticalLayout { alignment: center; Icon { data: Icons.search; width: 15px; height: 15px; tint: Theme.muted; } }
+                                    Label { text: q; font-size: 13.5px; vertical-alignment: center; horizontal-stretch: 1; }
+                                    if recent-tap.has-hover: VerticalLayout {
+                                        alignment: center;
+                                        IconButton { icon: Icons.close; size: 26px; icon-size: 14px; clicked => { root.forget-search(i); } }
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == "Search" && root.query != "" && root.search-top.length > 0: VerticalLayout {
+                            vertical-stretch: 0;
+                            spacing: 6px;
+                            CardGrid {
+                                heading: "Top results";
+                                cards: root.search-top;
+                                max-rows: 1;
+                                min-card: 140px;
+                                open(i) => { root.open-card("search-top", i); }
+                            }
+                            Label { text: "Songs"; font-size: 16px; font-weight: 650; }
                         }
                         if root.page == "Home" && root.home-tab == 0: VerticalLayout {
                             spacing: 14px;
@@ -901,6 +983,42 @@ export component AppWindow inherits Window {
             font-size: 12.5px;
             font-weight: 500;
             horizontal-alignment: center;
+        }
+    }
+
+    if root.page == "Search" && root.typing && root.suggestions-shown && root.query != "" && root.suggestions.length > 0 && !root.mini: Rectangle {
+        x: root.search-x;
+        y: root.search-y + 6px;
+        width: root.search-w;
+        height: suggest-list.preferred-height;
+        border-radius: Theme.radius-l;
+        background: Theme.popup;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000080;
+        suggest-list := VerticalLayout {
+            padding: 6px;
+            for s[i] in root.suggestions: Rectangle {
+                height: 36px;
+                border-radius: Theme.radius-m;
+                background: suggest-tap.has-hover ? Theme.hover : transparent;
+                suggest-tap := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.query = s;
+                        root.suggestions-shown = false;
+                        root.search(s);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    spacing: 12px;
+                    VerticalLayout { alignment: center; Icon { data: Icons.search; width: 14px; height: 14px; tint: Theme.faint; } }
+                    Label { text: s; font-size: 13.5px; vertical-alignment: center; }
+                }
+            }
         }
     }
 

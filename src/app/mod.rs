@@ -172,6 +172,9 @@ pub fn run() -> anyhow::Result<()> {
         .set_flash(models::flash(&settings.beat_flash));
     window.set_playlists(ModelRc::new(VecModel::<PlaylistRow>::default()));
     window.set_notices(ModelRc::new(VecModel::<crate::Notice>::default()));
+    window.set_search_top(ModelRc::new(VecModel::<crate::CardRow>::default()));
+    window.set_suggestions(models::strings(Vec::new()));
+    window.set_recent_searches(models::strings(settings.recent_searches.clone()));
     window.set_settings(ModelRc::new(VecModel::<SettingRow>::from(
         models::settings(&settings),
     )));
@@ -330,6 +333,10 @@ pub fn run() -> anyhow::Result<()> {
     window.on_command(move |command| c.command(&command));
     let c = app.clone();
     window.on_notice_action(move |id, which| c.notice_action(id, &which));
+    let c = app.clone();
+    window.on_suggest(move |query| c.suggest(query.to_string()));
+    let c = app.clone();
+    window.on_forget_search(move |index| c.forget_search(index));
     app.themes_init(&window);
     let c = app.clone();
     window
@@ -477,11 +484,13 @@ pub fn run() -> anyhow::Result<()> {
     if window.get_source() == 0 {
         app.check_youtube_runtime();
     }
+    // Before anything plays: "has this library played songs?" tells an update from
+    // a first launch.
+    app.whats_new();
     let c = app.clone();
     slint::Timer::single_shot(std::time::Duration::from_secs(6), move || {
         c.update_check(true);
         c.sync_offline();
-        c.whats_new();
         c.star_card();
         c.christmas_card();
         // Tonal can stay open for weeks, so look again once a day. The clock is

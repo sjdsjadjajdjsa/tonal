@@ -448,8 +448,12 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         rt.block_on(async {
             let seeds = [
-                crate::sources::search(SourceKind::YouTube, "Blinding Lights The Weeknd", 1).await.unwrap(),
-                crate::sources::search(SourceKind::YouTube, "Get Lucky Daft Punk", 1).await.unwrap(),
+                crate::sources::search(SourceKind::YouTube, "Blinding Lights The Weeknd", 1)
+                    .await
+                    .unwrap(),
+                crate::sources::search(SourceKind::YouTube, "Get Lucky Daft Punk", 1)
+                    .await
+                    .unwrap(),
             ];
             let seeds: Vec<Track> = seeds.into_iter().flatten().collect();
             let mut mixes = Vec::new();

@@ -622,6 +622,16 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
     rows
 }
 
+/// A list of strings for the window.
+pub fn strings(values: Vec<String>) -> ModelRc<slint::SharedString> {
+    ModelRc::new(VecModel::from(
+        values
+            .into_iter()
+            .map(slint::SharedString::from)
+            .collect::<Vec<_>>(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -289,7 +289,7 @@ impl Controller {
     }
 
     /// Fills in card covers, checking each row is still the same card when it arrives.
-    fn load_cards(
+    pub(super) fn load_cards(
         &self,
         generation: u64,
         list: &'static str,
@@ -318,6 +318,7 @@ impl Controller {
                                 "local-albums" => w.get_local_albums(),
                                 "top-artists" => w.get_top_artists(),
                                 "recent-albums" => w.get_recent_albums(),
+                                "search-top" => w.get_search_top(),
                                 _ => w.get_top_albums(),
                             };
                             if let Some(mut row) = model.row_data(index) {
@@ -431,6 +432,7 @@ impl Controller {
         let s = self.state.lock();
         let c = &s.collection;
         match kind {
+            "search-top" => s.found.get(index).cloned(),
             "local-album" => c.albums.get(index).map(|a| {
                 Nav::Album(AlbumRef {
                     source: SourceKind::Local,

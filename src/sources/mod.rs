@@ -325,6 +325,27 @@ fn name_score(actual: &str, expected: &str) -> usize {
     overlap * 100 / actual.split_whitespace().count().max(words.len()).max(1)
 }
 
+/// Artists on YouTube Music matching `query`.
+pub async fn search_artists(
+    query: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<crate::model::ArtistCard>> {
+    youtube_browse::search_artists(query, limit).await
+}
+
+/// Albums on YouTube Music matching `query`.
+pub async fn search_albums(
+    query: &str,
+    limit: usize,
+) -> anyhow::Result<Vec<crate::model::AlbumRef>> {
+    youtube_browse::search_albums(query, limit).await
+}
+
+/// YouTube Music's suggestions for a search being typed.
+pub async fn suggestions(query: &str) -> anyhow::Result<Vec<String>> {
+    youtube_browse::suggestions(query).await
+}
+
 pub async fn radio(seed: &Track, limit: usize) -> anyhow::Result<Vec<Track>> {
     if limit == 0 {
         return Ok(Vec::new());
