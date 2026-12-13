@@ -31,7 +31,7 @@ const ART_SIZE: (f32, f32) = (2560.0, 1600.0);
 pub fn is(scene: Scene) -> bool {
     matches!(
         scene.kept(),
-        Scene::Winter | Scene::Pines | Scene::Tide | Scene::Rain
+        Scene::Winter | Scene::Pines | Scene::Tide | Scene::Rain | Scene::Dunes
     )
 }
 
@@ -41,6 +41,7 @@ fn bytes(scene: Scene) -> &'static [u8] {
         Scene::Pines => include_bytes!("pines.jpg"),
         Scene::Tide => include_bytes!("tide.jpg"),
         Scene::Rain => include_bytes!("rain.jpg"),
+        Scene::Dunes => include_bytes!("dunes.jpg"),
         _ => include_bytes!("christmas.jpg"),
     }
 }
@@ -178,6 +179,7 @@ fn moving(scene: Scene, w: usize, h: usize, k: &Ctx) -> Vec<Dot> {
         Scene::Pines => fireflies(w, h, k),
         Scene::Tide => glints(w, h, k),
         Scene::Rain => rain(w, h, k),
+        Scene::Dunes => sand(w, h, k),
         _ => snow(w, h, k),
     }
 }
@@ -319,6 +321,47 @@ fn rain(w: usize, h: usize, k: &Ctx) -> Vec<Dot> {
             drop.tail = (-len * 0.12, -len);
             dots.push(drop);
         }
+    }
+    dots
+}
+
+/// Sand blowing off the dunes: fine specks skimming low in the wind, and faint
+/// wisps of dust.
+fn sand(w: usize, h: usize, k: &Ctx) -> Vec<Dot> {
+    let (fw, fh) = (w as f32, h as f32);
+    let t = k.time;
+    let mut dots = Vec::with_capacity(150);
+    for i in 0..8u32 {
+        let id = hash(k.seed ^ i.wrapping_mul(0x3C6E) ^ 0xD5);
+        let speed = 0.03 + 0.03 * rand(id ^ 1);
+        let x = (rand(id) + t * speed).rem_euclid(1.4) - 0.2;
+        let y = 0.5 + 0.3 * rand(id ^ 2) + 0.01 * (t * 0.3 + i as f32).sin();
+        let len = fw * (0.12 + 0.1 * rand(id ^ 3));
+        let mut wisp = Dot::new(x * fw, y * fh, fh * 0.012, [1.0, 0.82, 0.6], 0.05, 1.0);
+        wisp.tail = (-len, len * 0.02);
+        dots.push(wisp);
+    }
+    for i in 0..70u32 {
+        let id = hash(k.seed ^ i.wrapping_mul(0x9E37) ^ 0x5A);
+        let speed = 0.06 + 0.1 * rand(id ^ 1);
+        let x = (rand(id) + t * speed).rem_euclid(1.1) - 0.05;
+        let hop = 0.006 * ((t * (2.0 + 2.0 * rand(id ^ 4)) + rand(id ^ 5) * 6.3).sin()).abs();
+        let y = 0.55 + 0.38 * rand(id ^ 2).powf(0.7) - hop;
+        let near = rand(id ^ 3);
+        let r = 0.45 + near * 0.6;
+        // Faint: catching the light now and then rather than streaking.
+        let glint =
+            (0.08 + 0.18 * near) * (0.6 + 0.4 * (t * 3.0 + i as f32).sin()) + k.sparkle * 0.1;
+        let mut speck = Dot::new(
+            x * fw,
+            y * fh,
+            r,
+            [1.0, 0.86, 0.66],
+            glint.clamp(0.0, 0.4),
+            0.6,
+        );
+        speck.tail = (-r * (1.5 + 2.5 * near), 0.0);
+        dots.push(speck);
     }
     dots
 }

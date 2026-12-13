@@ -101,6 +101,20 @@ fn frame_cost() {
 }
 
 #[test]
+fn every_scene_paints_a_thumbnail() {
+    // Thumbnails and crossfades go through the small canvas, not the full-size path.
+    for &scene in Scene::ALL {
+        let look = Preset {
+            scene,
+            palette: "Boreal".into(),
+            ..Preset::default()
+        };
+        let px = super::render::thumbnail(&look, 96, 60, 3.0, 6.0);
+        assert_eq!(px.width(), 96, "{}", scene.label());
+    }
+}
+
+#[test]
 fn gallery_paints_every_scene_with_variety() {
     let (w, h) = (480u32, 300u32);
     let looks = gallery();

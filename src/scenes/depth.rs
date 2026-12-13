@@ -19,13 +19,25 @@ struct Depth {
 fn depth(scene: Scene) -> Depth {
     let d = |fog, horizon, near| Depth { fog, horizon, near };
     match scene {
-        Scene::Classic | Scene::Picture | Scene::Winter => d(0.0, 0.0, Near::None),
+        // Illustrations carry their own depth.
+        Scene::Classic
+        | Scene::Picture
+        | Scene::Winter
+        | Scene::Pines
+        | Scene::Tide
+        | Scene::Rain
+        | Scene::Dunes => d(0.0, 0.0, Near::None),
         Scene::Aurora => d(0.35, 0.78, Near::Motes),
-        Scene::Dunes => d(0.3, 0.58, Near::Motes),
         Scene::Synthwave => d(0.4, 0.55, Near::None),
         Scene::Liquid | Scene::Ribbons => d(0.0, 0.0, Near::Bokeh),
         Scene::Nebula => d(0.0, 0.0, Near::Motes),
-        retired => depth(retired.kept()),
+        // Retired scenes draw as the scene they're kept as, which is listed above.
+        Scene::Bloom
+        | Scene::Ink
+        | Scene::Petals
+        | Scene::Topo
+        | Scene::Halftone
+        | Scene::Paper => depth(scene.kept()),
     }
 }
 

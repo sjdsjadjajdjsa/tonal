@@ -677,7 +677,10 @@ fn paint(scene: Scene, canvas: &mut Canvas, ctx: &Ctx) {
             draw::mix(ctx.colors[2], ctx.colors[0], (v * 0.8 + u * 0.2).min(1.0))
         }),
         Scene::Aurora => p::aurora(canvas, ctx),
-        Scene::Dunes => p::dunes(canvas, ctx),
+        Scene::Dunes => {
+            illustrated::paint_still(scene, canvas);
+            illustrated::paint_moving(scene, canvas, ctx);
+        }
         Scene::Tide => {
             illustrated::paint_still(scene, canvas);
             illustrated::paint_moving(scene, canvas, ctx);

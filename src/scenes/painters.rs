@@ -83,55 +83,6 @@ pub fn aurora(c: &mut Canvas, k: &Ctx) {
         col
     });
 }
-pub fn dunes(c: &mut Canvas, k: &Ctx) {
-    let p = &k.colors;
-    let (w, a, t) = (c.w, c.aspect(), k.time);
-    let (sx, sy) = (0.2 + 0.6 * k.rnd(1), 0.3 + 0.12 * k.rnd(2));
-    let layers: Vec<Vec<f32>> = (0..5)
-        .map(|i| {
-            let f = i as f32;
-            let drift = t * 0.008 * (f + 1.0);
-            (0..w)
-                .map(|x| {
-                    let px =
-                        x as f32 / w as f32 * a * (0.9 + 0.5 * f) + drift + k.rnd(10 + i) * 40.0;
-                    let n = fbm1(px, k.seed.wrapping_add(i * 31), 3);
-                    0.5 + f * 0.1 - (0.05 + 0.02 * f) * (n * n * 2.2)
-                })
-                .collect()
-        })
-        .collect();
-    let horizon = mix(p[3], p[4], 0.35);
-    let glow = 0.5 + 0.5 * k.pulse;
-    c.fill(|x, y, u, v| {
-        let mut col = mix(p[1], horizon, (v / 0.6).clamp(0.0, 1.0).powf(1.3));
-        let d = ((u - sx) * a).hypot(v - sy);
-        col = add(col, p[4], (-d * 5.0).exp() * 0.55 * glow);
-        col = mix(col, p[4], 1.0 - smooth(0.055, 0.062 + 0.006 * k.pulse, d));
-        for i in (0..5).rev() {
-            let top = layers[i][x];
-            if v < top {
-                continue;
-            }
-            let depth = i as f32 / 4.0;
-            let next = layers[i][(x + 1).min(w - 1)];
-            let side = ((sx - u) * 6.0).clamp(-1.0, 1.0);
-            let lit = ((top - next) * w as f32 * 0.9 * side).clamp(-1.0, 1.0);
-            let base = mix(mix(horizon, p[2], 0.55), mix(p[2], p[0], 0.65), depth);
-            col = scale(base, 1.0 + 0.22 * lit);
-            col = add(
-                col,
-                p[4],
-                (1.0 - (v - top) / 0.012).max(0.0) * 0.18 * (1.0 - depth),
-            );
-            if rand2(x as i32, y as i32, k.seed) > 0.996 - 0.004 * k.sparkle {
-                col = add(col, p[4], 0.35 * (1.0 - depth * 0.5));
-            }
-            break;
-        }
-        col
-    });
-}
 fn lights(k: &Ctx, count: u32, size: f32) -> Vec<(f32, f32, f32, C)> {
     (0..count)
         .map(|i| {
