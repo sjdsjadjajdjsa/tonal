@@ -10,6 +10,7 @@ mod integrations;
 mod library_actions;
 #[cfg(target_os = "macos")]
 mod macos;
+mod menus;
 mod models;
 mod notices;
 mod now_playing;
@@ -335,16 +336,14 @@ pub fn run() -> anyhow::Result<()> {
         }
     });
     let c = app.clone();
-    window.on_menu(move |index| {
-        c.state.lock().selected = usize::try_from(index).ok();
-    });
+    window.on_menu(move |list, index| c.open_menu(&list, index));
     let c = app.clone();
-    window.on_menu_action(move |action| {
-        let index = c.state.lock().selected;
-        if let Some(i) = index {
-            c.track_action(i, &action);
-        }
-    });
+    window.on_menu_action(move |action| c.menu_action(&action));
+    let menus = window.global::<crate::Menus>();
+    let c = app.clone();
+    menus.on_card_opened(move |kind, index| c.card_menu(&kind, index));
+    let c = app.clone();
+    menus.on_card_action(move |kind, index, action| c.card_action(&kind, index, &action));
     let c = app.clone();
     window.on_add_playlist(move |id| c.add_playlist(id as i64));
     let c = app.clone();

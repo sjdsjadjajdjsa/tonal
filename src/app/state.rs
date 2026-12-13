@@ -17,7 +17,8 @@ pub struct State {
     pub duration: f64,
     pub paused: bool,
     pub playlist: Option<i64>,
-    pub selected: Option<usize>,
+    /// The song whose menu is open: its list ("tracks" or "queue") and row.
+    pub selected: Option<(&'static str, usize)>,
     pub generation: u64,
     pub lyrics: Option<Lyrics>,
     pub lyric_index: Option<usize>,

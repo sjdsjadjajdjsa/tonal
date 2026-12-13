@@ -21,6 +21,9 @@ All notable changes to Tonal. Versions follow [Semantic Versioning](https://semv
 - **In December:** a Christmas icon (window and Dock) and a one-time offer of the Christmas eve theme.
 - **Notices:** an update notice you can act on (Install, What's new), a "What's new" note after updating, and Settings → About.
 - **Native menus** on macOS and Windows, and a keyboard shortcuts sheet (press `?`).
+- **Right-click menus everywhere:**
+  - On songs, including the queue: go to the artist or album, copy a link, or show the file in Finder.
+  - On album and artist cards: open, play, start a radio, or copy a link.
 - **Equalizer presets named for how they sound:** Original, Bass boost, Clear vocals, Sparkle, Warm, Party, Late night and Lo-fi.
 - **Animation:** the seek bar flows as a wave while a song plays, the play button morphs between a circle and a rounded square, and the volume stretches like a rubber band.
 

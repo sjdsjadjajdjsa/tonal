@@ -85,29 +85,6 @@ impl Controller {
         };
         match action {
             "Play" => self.play(index),
-            "Play next" | "Add to queue" => {
-                let title = track.title.clone();
-                let mut tracks = vec![track];
-                self.playable(&mut tracks);
-                let next = action == "Play next";
-                self.player.enqueue(
-                    tracks,
-                    if next {
-                        crate::player::Place::Next
-                    } else {
-                        crate::player::Place::Queue
-                    },
-                );
-                self.sound(crate::sfx::Sound::Queued);
-                self.status(if next {
-                    format!("\"{title}\" plays next")
-                } else {
-                    format!("Added \"{title}\" to the queue")
-                });
-            }
-            "Like / Unlike" => self.like(track),
-            "Download" => self.download(track),
-            "Start radio" => self.radio(track),
             "Remove from playlist" => {
                 if let Some(id) = playlist
                     && self
@@ -151,6 +128,45 @@ impl Controller {
                             this.status("Download removed");
                         }
                     });
+                }
+            }
+            _ => self.song_action(track, action),
+        }
+    }
+    /// A menu action that needs only the song, whichever list it is in.
+    pub(super) fn song_action(&self, track: Track, action: &str) {
+        match action {
+            "Play next" | "Add to queue" => {
+                let title = track.title.clone();
+                let mut tracks = vec![track];
+                self.playable(&mut tracks);
+                let next = action == "Play next";
+                self.player.enqueue(
+                    tracks,
+                    if next {
+                        crate::player::Place::Next
+                    } else {
+                        crate::player::Place::Queue
+                    },
+                );
+                self.sound(crate::sfx::Sound::Queued);
+                self.status(if next {
+                    format!("\"{title}\" plays next")
+                } else {
+                    format!("Added \"{title}\" to the queue")
+                });
+            }
+            "Like / Unlike" => self.like(track),
+            "Download" => self.download(track),
+            "Start radio" => self.radio(track),
+            "Copy link" => {
+                if let Some(link) = track.link() {
+                    self.copy_link(link);
+                }
+            }
+            "Show in folder" => {
+                if let Some(path) = self.file_of(&track) {
+                    self.reveal(path);
                 }
             }
             _ => {}
@@ -309,10 +325,7 @@ impl Controller {
         self.ui(|w| w.set_dialog("".into()));
     }
     pub fn add_playlist(&self, id: i64) {
-        let track = {
-            let s = self.state.lock();
-            s.selected.and_then(|i| s.display.get(i).cloned())
-        };
+        let track = self.selected_track();
         if let Some(t) = track
             && self
                 .result(self.library.add_to_playlist(id, &[t]))

@@ -1,6 +1,6 @@
 import { ScrollView } from "scroll.slint";
 import { Theme, Icons, Label, Icon, IconButton, Button, Motion, Ease } from "theme.slint";
-import { TrackList, TrackRow, LinkText, ArtistChooser } from "track-list.slint";
+import { TrackList, TrackRow, TrackMenu, CardMenu, LinkText, ArtistChooser, Menus, MenuItem, MenuDivider } from "track-list.slint";
 import { PlaylistRow } from "sidebar.slint";
 
 export struct CardRow {
@@ -15,6 +15,8 @@ component Card inherits Rectangle {
     in property <CardRow> card;
     in property <bool> round;
     callback clicked;
+    /// Right-click, at the pointer in window coordinates.
+    callback menu(length, length);
     border-radius: Theme.radius-l;
     background: tap.has-hover ? Theme.surface : transparent;
     animate background { duration: 120ms; }
@@ -58,6 +60,11 @@ component Card inherits Rectangle {
     tap := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -170,6 +177,8 @@ export component CardGrid inherits VerticalLayout {
     /// Shows at most this many rows; 0 shows them all.
     in property <int> max-rows;
     in property <length> min-card: 172px;
+    /// Which cards these are, for their menu (src/app/menus.rs): "search-top", "album"...
+    in property <string> kind;
     callback open(int);
     // Cards pad their picture by 10px for the hover; the rows reach 10px past each side
     // so the pictures line up with the heading and the page's other edges.
@@ -177,7 +186,32 @@ export component CardGrid inherits VerticalLayout {
     private property <int> columns: max(2, floor((root.span + 4px) / root.min-card));
     private property <length> card-width: (root.span - (root.columns - 1) * 4px) / root.columns;
     private property <int> rows: root.max-rows > 0 ? min(root.max-rows, ceil(root.cards.length / root.columns)) : ceil(root.cards.length / root.columns);
+    private property <int> menu-index;
+    private property <CardMenu> menu-info;
+    private property <length> menu-x;
+    private property <length> menu-y;
+    /// Added up from what the menu shows, as the popup is placed before it is laid out.
+    private property <length> menu-height: 8px + 3 * 34px + (root.menu-info.link ? 34px + 9px : 0px);
     spacing: 4px;
+
+    function show-menu(index: int, x: length, y: length) {
+        root.menu-index = index;
+        root.menu-info = Menus.card-opened(root.kind, index);
+        root.menu-x = x - root.absolute-position.x;
+        root.menu-y = y - root.absolute-position.y;
+        menu.show();
+    }
+
+    private property <int> debug-serial: Menus.debug-serial;
+    changed debug-serial => {
+        if Menus.debug-list == root.kind && root.kind != "" && Menus.debug-index < root.cards.length {
+            root.show-menu(
+                Menus.debug-index,
+                Menus.debug-x >= 0 ? Menus.debug-x : root.absolute-position.x + mod(Menus.debug-index, root.columns) * (root.card-width + 4px) + root.card-width / 2,
+                Menus.debug-y >= 0 ? Menus.debug-y : root.absolute-position.y + (root.heading != "" ? 44px : 0px) + floor(Menus.debug-index / root.columns) * (root.card-width + 38px) + root.card-width / 2);
+        }
+    }
+
     if root.cards.length > 0 && root.heading != "": Label {
         text: root.heading;
         height: 40px;
@@ -202,8 +236,30 @@ export component CardGrid inherits VerticalLayout {
                         card: root.cards[r * root.columns + c];
                         round: root.round || root.cards[r * root.columns + c].round;
                         clicked => { root.open(r * root.columns + c); }
+                        menu(x, y) => { root.show-menu(r * root.columns + c, x, y); }
                     }
                 }
+            }
+        }
+    }
+
+    menu := PopupWindow {
+        x: Menus.place-x(root.absolute-position.x + root.menu-x, 200px) - root.absolute-position.x;
+        y: Menus.place-y(root.absolute-position.y + root.menu-y, root.menu-height) - root.absolute-position.y;
+        width: 200px;
+        Rectangle {
+            background: Theme.popup;
+            border-radius: Theme.radius-l;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000090;
+            VerticalLayout {
+                padding: 4px;
+                MenuItem { icon: root.menu-info.artist ? Icons.artist : Icons.album; text: "Open"; clicked => { Menus.card-action(root.kind, root.menu-index, "open"); } }
+                MenuItem { icon: Icons.play; text: "Play"; clicked => { Menus.card-action(root.kind, root.menu-index, "play"); } }
+                MenuItem { icon: Icons.radio; text: "Start radio"; clicked => { Menus.card-action(root.kind, root.menu-index, "radio"); } }
+                if root.menu-info.link: MenuDivider { }
+                if root.menu-info.link: MenuItem { icon: Icons.link; text: "Copy link"; clicked => { Menus.card-action(root.kind, root.menu-index, "copy"); } }
             }
         }
     }
@@ -323,7 +379,7 @@ export component ArtistView inherits Rectangle {
     callback action(string);
     callback play(int);
     callback like(int);
-    callback open-menu(int);
+    callback open-menu(int) -> TrackMenu;
     callback menu-action(string);
     callback add-playlist(int);
     callback artist(int, int);
@@ -358,16 +414,16 @@ export component ArtistView inherits Rectangle {
                     wide: root.wide;
                     play(i) => { root.play(i); }
                     like(i) => { root.like(i); }
-                    open-menu(i) => { root.open-menu(i); }
+                    open-menu(i) => { return root.open-menu(i); }
                     menu-action(a) => { root.menu-action(a); }
                     add-playlist(id) => { root.add-playlist(id); }
                     artist(i, w) => { root.artist(i, w); }
                     album(i) => { root.album(i); }
                 }
             }
-            CardGrid { heading: "Albums"; cards: root.albums; open(i) => { root.open-card("album", i); } }
-            CardGrid { heading: "Singles and EPs"; cards: root.singles; open(i) => { root.open-card("single", i); } }
-            CardGrid { heading: "Fans also like"; cards: root.similar; round: true; open(i) => { root.open-card("artist", i); } }
+            CardGrid { heading: "Albums"; kind: "album"; cards: root.albums; open(i) => { root.open-card("album", i); } }
+            CardGrid { heading: "Singles and EPs"; kind: "single"; cards: root.singles; open(i) => { root.open-card("single", i); } }
+            CardGrid { heading: "Fans also like"; kind: "artist"; cards: root.similar; round: true; open(i) => { root.open-card("artist", i); } }
             if !root.loading && root.tracks.length == 0 && root.albums.length == 0 && root.singles.length == 0: Label {
                 text: "No songs found";
                 height: 40px;
@@ -386,7 +442,7 @@ export component AlbumGrid inherits Rectangle {
         VerticalLayout {
             width: scroller.visible-width;
             padding-bottom: 24px;
-            CardGrid { cards: root.cards; open(i) => { root.open(i); } }
+            CardGrid { kind: "local-album"; cards: root.cards; open(i) => { root.open(i); } }
         }
     }
     if root.cards.length == 0: VerticalLayout {
@@ -410,8 +466,8 @@ export component StatsView inherits Rectangle {
             width: scroller.visible-width;
             padding-bottom: 24px;
             spacing: 22px;
-            CardGrid { heading: "Artists"; cards: root.artists; round: true; open(i) => { root.open("top-artist", i); } }
-            CardGrid { heading: "Albums"; cards: root.albums; open(i) => { root.open("top-album", i); } }
+            CardGrid { heading: "Artists"; kind: "top-artist"; cards: root.artists; round: true; open(i) => { root.open("top-artist", i); } }
+            CardGrid { heading: "Albums"; kind: "top-album"; cards: root.albums; open(i) => { root.open("top-album", i); } }
         }
     }
     if root.artists.length == 0 && root.albums.length == 0: VerticalLayout {
@@ -441,7 +497,7 @@ export component AlbumView inherits VerticalLayout {
     callback open-artist(int);
     callback play(int);
     callback like(int);
-    callback open-menu(int);
+    callback open-menu(int) -> TrackMenu;
     callback menu-action(string);
     callback add-playlist(int);
     callback artist(int, int);
@@ -473,7 +529,7 @@ export component AlbumView inherits VerticalLayout {
         empty-text: root.loading ? "" : "No songs";
         play(i) => { root.play(i); }
         like(i) => { root.like(i); }
-        open-menu(i) => { root.open-menu(i); }
+        open-menu(i) => { return root.open-menu(i); }
         menu-action(a) => { root.menu-action(a); }
         add-playlist(id) => { root.add-playlist(id); }
         artist(i, w) => { root.artist(i, w); }

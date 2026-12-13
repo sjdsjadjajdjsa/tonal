@@ -65,7 +65,7 @@ Stream YouTube Music, SoundCloud and Audius, play your own files and bring your 
 
 - **Desktop integration:** media keys and MPRIS, so your keyboard, bar widgets and `playerctl` all work.
 - **Mini player** and **scrobbling** to Last.fm and ListenBrainz.
-- **Native menus** on macOS and Windows, a keyboard shortcuts sheet (press `?`), and notices for updates with what's new in each one.
+- **Right-click menus** on songs and cards (go to the artist or album, copy a link, start a radio), **native menus** on macOS and Windows, a keyboard shortcuts sheet (press `?`), and notices for updates with what's new in each one.
 
 </details>
 
