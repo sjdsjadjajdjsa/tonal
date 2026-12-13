@@ -14,6 +14,9 @@ export struct CardRow {
 component Card inherits Rectangle {
     in property <CardRow> card;
     in property <bool> round;
+    /// Captions centred under the picture: only when every card in the row is
+    /// round, so a row mixing an artist with albums keeps one left edge.
+    in property <bool> centred: root.round;
     callback clicked;
     /// Right-click, at the pointer in window coordinates.
     callback menu(length, length);
@@ -47,13 +50,13 @@ component Card inherits Rectangle {
                 text: root.card.title;
                 font-size: 13px;
                 font-weight: 600;
-                horizontal-alignment: root.round ? center : left;
+                horizontal-alignment: root.centred ? center : left;
             }
             Label {
                 text: root.card.subtitle;
                 font-size: 11.5px;
                 color: Theme.muted;
-                horizontal-alignment: root.round ? center : left;
+                horizontal-alignment: root.centred ? center : left;
             }
         }
     }
@@ -238,6 +241,7 @@ export component CardGrid inherits VerticalLayout {
                         height: parent.height;
                         card: root.cards[r * root.columns + c];
                         round: root.round || root.cards[r * root.columns + c].round;
+                        centred: root.round;
                         clicked => { root.open(r * root.columns + c); }
                         menu(x, y) => { root.show-menu(r * root.columns + c, x, y); }
                     }

@@ -818,7 +818,7 @@ export component AppWindow inherits Window {
                         }
                         if root.page == "Search" && root.query != "" && root.search-top.length > 0 && !root.tiny: VerticalLayout {
                             vertical-stretch: 0;
-                            spacing: 6px;
+                            spacing: 14px;
                             CardGrid {
                                 private property <float> arrived: 0;
                                 init => { self.arrived = 1; }

@@ -517,12 +517,16 @@ export component TrackList inherits Rectangle {
                 if root.playlist-view: MenuItem { icon: Icons.down; text: "Move down"; clicked => { root.menu-action("Move down in playlist"); } }
                 if root.playlist-view: MenuItem { icon: Icons.trash; text: "Remove from playlist"; danger: true; clicked => { root.menu-action("Remove from playlist"); } }
                 if root.playlists.length > 0: MenuDivider { }
-                if root.playlists.length > 0: Label {
-                    text: "Add to playlist";
+                // Lined up with the items' icons, which sit 10px in.
+                if root.playlists.length > 0: HorizontalLayout {
+                    padding-left: 10px;
                     height: 26px;
-                    font-size: 11px;
-                    color: Theme.faint;
-                    x: 10px;
+                    Label {
+                        text: "Add to playlist";
+                        font-size: 11px;
+                        color: Theme.faint;
+                        vertical-alignment: center;
+                    }
                 }
                 for list in root.playlists: MenuItem {
                     icon: Icons.list-plus;
