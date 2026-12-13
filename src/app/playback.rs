@@ -84,19 +84,29 @@ impl Controller {
         let len = self.state.lock().display.len();
         if len > 0 {
             self.player.set_shuffle(true);
-            self.play(rand::random_range(0..len));
+            self.start(rand::random_range(0..len), true);
         }
     }
     pub fn play(&self, index: usize) {
-        let (mut tracks, playlist) = {
+        let shuffled = self.state.lock().settings.shuffle;
+        self.start(index, shuffled);
+    }
+    /// Plays the page's songs from `index`; a playlist played shuffled gets smart
+    /// shuffle's suggestions when it is on.
+    fn start(&self, index: usize, shuffled: bool) {
+        let (mut tracks, playlist, smart) = {
             let mut s = self.state.lock();
             s.restore_position = None;
-            (s.display.clone(), s.playlist)
+            (s.display.clone(), s.playlist, s.settings.smart_shuffle)
         };
         self.playable(&mut tracks);
         if index < tracks.len() {
+            let mix = (shuffled && smart && playlist.is_some()).then(|| tracks.clone());
             self.player.play_tracks(tracks, index);
             self.theme_playing_from(playlist);
+            if let Some(tracks) = mix {
+                self.smart_shuffle(tracks);
+            }
         }
     }
     /// "Start radio": songs like `track` after the queue, chosen the way autoplay

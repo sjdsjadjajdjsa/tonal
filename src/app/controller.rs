@@ -167,6 +167,21 @@ impl Controller {
             }
             "playlist-theme" => self.theme_pin_playlist(),
             "shuffle-play" => self.shuffle_play(),
+            "smart-shuffle" => {
+                let settings = {
+                    let mut s = self.state.lock();
+                    s.settings.smart_shuffle = !s.settings.smart_shuffle;
+                    s.settings.clone()
+                };
+                self.result(self.library.save_settings(&settings));
+                let on = settings.smart_shuffle;
+                self.ui(move |w| w.set_smart_shuffle(on));
+                self.status(if on {
+                    "Smart shuffle on: shuffling a playlist mixes in suggestions"
+                } else {
+                    "Smart shuffle off"
+                });
+            }
             "queue" | "lyrics" | "eq" => {
                 let panel = command.to_owned();
                 self.ui(move |w| {

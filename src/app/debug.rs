@@ -292,6 +292,7 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
             "settings" => app.load_page("Settings"),
             "themes" => app.load_page("Themes"),
             "nowplaying" => open_now_playing(window.as_weak(), 40),
+            "shortcuts" => window.set_shortcuts_open(true),
             "stats" | "stats-all" => {
                 let period = (view == "stats-all") as i32;
                 app.ui(move |w| {
