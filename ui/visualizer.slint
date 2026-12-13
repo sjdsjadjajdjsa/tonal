@@ -1,6 +1,8 @@
 component Layer inherits Path {
     in property <length> area-width;
     in property <length> area-height;
+    in property <length> sink;
+    y: self.sink;
     width: 100%;
     height: 100%;
     viewbox-width: root.area-width / 1px;
@@ -26,6 +28,10 @@ export component Waves inherits Rectangle {
     in property <string> line;
     in property <bool> resting: true;
     in property <color> accent: #ffffff;
+    /// How far the waves sit below the bottom edge. At rest, or where the music is
+    /// quiet, the waves lie flat along the floor; sunk out of sight, that flat line
+    /// doesn't show as a hard stroke along the edge.
+    in property <length> sink: 6px;
     clip: true;
     private property <color> deep: WaveLook.two-tone ? WaveLook.second : root.accent;
     private property <float> kick: root.resting ? 0 : WaveLook.kick * WaveLook.flash;
@@ -35,6 +41,7 @@ export component Waves inherits Rectangle {
     Layer {
         area-width: root.width;
         area-height: root.height;
+        sink: root.sink;
         commands: root.back;
         fill: @linear-gradient(180deg, root.deep.with-alpha(0.01) 0%, root.deep.with-alpha(0.075) 100%);
     }
@@ -42,6 +49,7 @@ export component Waves inherits Rectangle {
     Layer {
         area-width: root.width;
         area-height: root.height;
+        sink: root.sink;
         commands: root.front;
         fill: @linear-gradient(180deg, root.accent.with-alpha(0.02 + 0.03 * root.kick) 0%, root.deep.with-alpha(0.15 + 0.05 * root.kick) 100%);
     }
@@ -49,6 +57,7 @@ export component Waves inherits Rectangle {
     Layer {
         area-width: root.width;
         area-height: root.height;
+        sink: root.sink;
         commands: root.back-line;
         fill: root.deep.with-alpha(0.05);
     }
@@ -56,6 +65,7 @@ export component Waves inherits Rectangle {
     Layer {
         area-width: root.width;
         area-height: root.height;
+        sink: root.sink;
         commands: root.haze;
         fill: root.accent.with-alpha(0.022 + 0.03 * root.kick);
     }
@@ -63,6 +73,7 @@ export component Waves inherits Rectangle {
     Layer {
         area-width: root.width;
         area-height: root.height;
+        sink: root.sink;
         commands: root.glow;
         fill: root.accent.with-alpha(0.045 + 0.06 * root.kick);
     }
@@ -70,6 +81,7 @@ export component Waves inherits Rectangle {
     Layer {
         area-width: root.width;
         area-height: root.height;
+        sink: root.sink;
         commands: root.line;
         fill: root.accent.with-alpha(0.16 + 0.16 * root.kick);
     }

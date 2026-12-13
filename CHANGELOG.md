@@ -6,6 +6,8 @@ All notable changes to Tonal. Versions follow [Semantic Versioning](https://semv
 
 ### Fixed
 - **Flicker on macOS:** the play button, the seek bar and the equalizer no longer flicker or glitch under the pointer while a song plays.
+- **A thin line above the player** on the full now playing view is gone.
+- **No hard line along the bottom of the player** when the music is quiet: the resting waves sit just out of sight.
 - **Lower CPU on fast screens:** Tonal draws at most 60 frames a second, instead of up to the screen's refresh rate (240 Hz or more on some monitors).
 
 ## 0.12.0 - 2026-12-13
