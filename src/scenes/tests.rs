@@ -27,7 +27,7 @@ fn share_codes_keep_palette_numbers_from_before_christmas() {
 fn album_palette_follows_the_cover() {
     let look = Preset {
         palette: ALBUM.into(),
-        scene: Scene::Bloom,
+        scene: Scene::Liquid,
         ..Preset::default()
     };
     let red = Preset {

@@ -93,6 +93,11 @@ pub fn run() -> anyhow::Result<()> {
     {
         log::warn!("Could not save settings after dropping orphan theme pins: {e:#}");
     }
+    if themes::drop_old_grain(&mut settings)
+        && let Err(e) = library.save_settings(&settings)
+    {
+        log::warn!("Could not save settings after clearing old grain: {e:#}");
+    }
     equalizer::follow_preset(&mut settings);
     crate::sources::set_cookies_browser(&settings.youtube_cookies);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

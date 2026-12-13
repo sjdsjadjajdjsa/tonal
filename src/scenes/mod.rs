@@ -318,6 +318,60 @@ named_enum!(React {
     Sparkle => "Sparkle",
 });
 
+impl Scene {
+    /// The scenes offered in the theme studio, in its order. The rest stay in `ALL`
+    /// so old theme codes still read, and draw as the scene `kept` gives.
+    pub const SHOWN: [Scene; 11] = [
+        Scene::Classic,
+        Scene::Aurora,
+        Scene::Pines,
+        Scene::Dunes,
+        Scene::Tide,
+        Scene::Liquid,
+        Scene::Synthwave,
+        Scene::Nebula,
+        Scene::Rain,
+        Scene::Ribbons,
+        Scene::Winter,
+    ];
+
+    /// The scene drawn for this one: itself, or for a retired scene the nearest
+    /// one still offered.
+    pub fn kept(self) -> Scene {
+        match self {
+            Scene::Bloom | Scene::Petals => Scene::Liquid,
+            Scene::Ink | Scene::Paper => Scene::Pines,
+            Scene::Topo | Scene::Halftone => Scene::Ribbons,
+            other => other,
+        }
+    }
+
+    /// Where the theme studio lists this scene, with "Your own" last.
+    pub fn shown_index(self) -> usize {
+        let scene = self.kept();
+        Self::SHOWN
+            .iter()
+            .position(|s| *s == scene)
+            .unwrap_or(if scene == Scene::Picture {
+                Self::SHOWN.len()
+            } else {
+                0
+            })
+    }
+
+    /// The scene at a place in the theme studio's list.
+    pub fn shown_at(index: i32) -> Scene {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| Self::SHOWN.get(i).copied())
+            .unwrap_or(if index as usize == Self::SHOWN.len() {
+                Scene::Picture
+            } else {
+                Scene::Classic
+            })
+    }
+}
+
 pub const FPS: [u32; 3] = [0, 15, 30];
 pub const INTERVALS: [u32; 4] = [1, 5, 15, 60];
 
@@ -363,7 +417,8 @@ impl Default for Preset {
             react: React::Pulse,
             strength: 0.6,
             dim: 0.3,
-            grain: 0.35,
+            // Grain made the scenes look rough; it's there for anyone who wants it.
+            grain: 0.0,
             rotate: false,
             rotate_minutes: 15,
             fps: 15,
@@ -550,20 +605,11 @@ pub fn gallery() -> Vec<Preset> {
         look("Golden hour", Dunes, "Saffron", Clear, Pulse, 4),
         look("Low tide", Tide, "Lagoon", Glass, Sparkle, 7),
         look("Misty pines", Pines, "Moss", Solid, Flow, 3),
-        look("Soft bloom", Bloom, "Peach", Glass, Pulse, 9),
         look("Liquid glass", Liquid, "Prism", Glass, Pulse, 5),
         look("Outrun", Synthwave, "Outrun", Neon, Pulse, 2),
-        look("Ink mountains", Ink, "Sumi", Clear, Flow, 8),
         look("Deep space", Nebula, "Nebula", Neon, Pulse, 6),
-        look("Sakura drift", Petals, "Sakura", Glass, Flow, 12),
-        look("Contours", Topo, "Glacier", Solid, Pulse, 14),
-        look("Riso pop", Halftone, "Riso", Solid, Pulse, 21),
-        look("Paper valley", Paper, "Dusk", Clear, Flow, 17),
         look("City rain", Rain, "Tokyo", Neon, Sparkle, 19),
         look("Ribbons", Ribbons, "Cyber", Neon, Pulse, 23),
-        look("Embers", Bloom, "Ember", Solid, Pulse, 31),
-        look("Lavender haze", Aurora, "Lavender", Glass, Flow, 27),
-        look("Cover glow", Bloom, ALBUM, Glass, Pulse, 41),
         look("Album waves", Ribbons, ALBUM, Clear, Flow, 43),
     ];
     // Christmas eve: second in December, last the rest of the year.
@@ -622,7 +668,7 @@ impl Ctx {
 
 fn paint(scene: Scene, canvas: &mut Canvas, ctx: &Ctx) {
     use painters as p;
-    match scene {
+    match scene.kept() {
         Scene::Classic => canvas.fill(|_, _, u, v| {
             draw::mix(ctx.colors[2], ctx.colors[0], (v * 0.8 + u * 0.2).min(1.0))
         }),
@@ -630,17 +676,21 @@ fn paint(scene: Scene, canvas: &mut Canvas, ctx: &Ctx) {
         Scene::Dunes => p::dunes(canvas, ctx),
         Scene::Tide => p::tide(canvas, ctx),
         Scene::Pines => p::pines(canvas, ctx),
-        Scene::Bloom => p::bloom(canvas, ctx),
+
         Scene::Liquid => p::liquid(canvas, ctx),
         Scene::Synthwave => p::synthwave(canvas, ctx),
-        Scene::Ink => p::ink(canvas, ctx),
+
         Scene::Nebula => p::nebula(canvas, ctx),
-        Scene::Petals => p::petals(canvas, ctx),
-        Scene::Topo => p::topo(canvas, ctx),
-        Scene::Halftone => p::halftone(canvas, ctx),
-        Scene::Paper => p::paper(canvas, ctx),
+
         Scene::Rain => p::rain(canvas, ctx),
         Scene::Ribbons => p::ribbons(canvas, ctx),
+        // Retired scenes: `kept` never gives these.
+        Scene::Bloom
+        | Scene::Ink
+        | Scene::Petals
+        | Scene::Topo
+        | Scene::Halftone
+        | Scene::Paper => p::liquid(canvas, ctx),
         Scene::Winter => {
             christmas::paint_still(canvas, ctx);
             christmas::paint_moving(canvas, ctx);
@@ -797,8 +847,7 @@ fn noise_table() -> &'static [i32; NOISE] {
 pub(crate) fn detail(scene: Scene) -> f32 {
     match scene {
         Scene::Nebula => 0.66,
-        Scene::Halftone => 0.72,
-        Scene::Ribbons | Scene::Topo => 0.78,
+        Scene::Ribbons => 0.78,
         Scene::Tide | Scene::Liquid => 0.85,
         _ => 1.0,
     }

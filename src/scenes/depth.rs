@@ -7,7 +7,6 @@ enum Near {
     None,
     Bokeh,
     Motes,
-    Petals,
     Drops,
 }
 
@@ -21,20 +20,16 @@ struct Depth {
 fn depth(scene: Scene) -> Depth {
     let d = |fog, horizon, near| Depth { fog, horizon, near };
     match scene {
-        Scene::Classic | Scene::Halftone | Scene::Picture | Scene::Winter => {
-            d(0.0, 0.0, Near::None)
-        }
+        Scene::Classic | Scene::Picture | Scene::Winter => d(0.0, 0.0, Near::None),
         Scene::Aurora => d(0.35, 0.78, Near::Motes),
         Scene::Dunes => d(0.3, 0.58, Near::Motes),
         Scene::Tide => d(0.4, 0.52, Near::Motes),
         Scene::Pines => d(0.6, 0.62, Near::Motes),
-        Scene::Ink => d(0.55, 0.6, Near::None),
-        Scene::Paper => d(0.45, 0.6, Near::Motes),
         Scene::Synthwave => d(0.4, 0.55, Near::None),
         Scene::Rain => d(0.35, 0.6, Near::Drops),
-        Scene::Petals => d(0.15, 0.7, Near::Petals),
-        Scene::Bloom | Scene::Liquid | Scene::Ribbons | Scene::Topo => d(0.0, 0.0, Near::Bokeh),
+        Scene::Liquid | Scene::Ribbons => d(0.0, 0.0, Near::Bokeh),
         Scene::Nebula => d(0.0, 0.0, Near::Motes),
+        retired => depth(retired.kept()),
     }
 }
 
@@ -48,7 +43,6 @@ pub fn apply(scene: Scene, c: &mut Canvas, k: &Ctx) {
         Near::None => {}
         Near::Bokeh => bokeh(c, k),
         Near::Motes => motes(c, k),
-        Near::Petals => petals(c, k),
         Near::Drops => drops(c, k),
     }
 }
@@ -139,21 +133,6 @@ fn motes(c: &mut Canvas, k: &Ctx) {
     }
 }
 
-/// Petals right in front of the lens: large, blurred and tumbling.
-fn petals(c: &mut Canvas, k: &Ctx) {
-    let (w, h) = (c.w as f32, c.h as f32);
-    for i in 0..6u32 {
-        let size = (0.04 + 0.05 * k.rnd(1100 + i)) * h;
-        let fall = 0.02 + 0.02 * k.rnd(1110 + i);
-        let x = wrap(k.rnd(1120 + i), fall * 0.8, k.time, 0.12) * w;
-        let y = wrap(k.rnd(1130 + i), fall, k.time, 0.12) * h;
-        let spin = k.time * (0.4 + k.rnd(1140 + i)) + i as f32;
-        let flat = 0.45 + 0.4 * spin.sin().abs();
-        c.ellipse(x, y, size, size * flat, spin * 0.6, k.colors[4], 0.32, 0.7);
-    }
-}
-
-/// Raindrops on the near side of the glass, long and soft.
 fn drops(c: &mut Canvas, k: &Ctx) {
     let (w, h) = (c.w as f32, c.h as f32);
     for i in 0..12u32 {

@@ -250,11 +250,6 @@ fn mesh(u: f32, v: f32, a: f32, deep: C, lights: &[(f32, f32, f32, C)]) -> C {
     sum.map(|c| 1.0 - (-c * 1.25).exp())
 }
 
-pub fn bloom(c: &mut Canvas, k: &Ctx) {
-    let a = c.aspect();
-    let l = lights(k, 6, 0.38);
-    c.fill(|_, _, u, v| mesh(u, v, a, k.colors[0], &l));
-}
 pub fn liquid(c: &mut Canvas, k: &Ctx) {
     let p = &k.colors;
     let (a, t) = (c.aspect(), k.time);
@@ -356,49 +351,6 @@ pub fn synthwave(c: &mut Canvas, k: &Ctx) {
         add(col, p[4], (line + haze) * fade * lift * 0.9)
     });
 }
-pub fn ink(c: &mut Canvas, k: &Ctx) {
-    let p = &k.colors;
-    let (w, a, t) = (c.w, c.aspect(), k.time);
-    let mist = mix(mix(p[3], p[2], 0.5), p[1], 0.5);
-    let ridges: Vec<Vec<f32>> = (0..5u32)
-        .map(|i| {
-            let f = i as f32;
-            ridge(
-                w,
-                a,
-                0.42 + 0.1 * f,
-                0.09 + 0.04 * f,
-                1.0 + 0.45 * f,
-                k.seed.wrapping_add(i * 57),
-                true,
-            )
-        })
-        .collect();
-    let (sx, sy) = (0.55 + 0.25 * k.rnd(1), 0.24 + 0.08 * k.rnd(2));
-    c.fill(|x, y, u, v| {
-        let mut col = mix(p[0], mist, (v / 0.65).clamp(0.0, 1.0).powf(1.2));
-        let d = ((u - sx) * a).hypot(v - sy);
-        col = add(col, p[4], (-d * 7.0).exp() * (0.2 + 0.3 * k.pulse));
-        col = mix(col, p[4], (1.0 - smooth(0.075, 0.082, d)) * 0.92);
-        for i in (0..5).rev() {
-            let top = ridges[i][x];
-            if v < top {
-                continue;
-            }
-            let depth = i as f32 / 4.0;
-            let ink = mix(mist, scale(p[0], 0.85), 0.3 + 0.65 * depth);
-            let fade = ((v - top) / 0.2).clamp(0.0, 1.0).powf(0.7);
-            col = mix(ink, mist, fade * 0.8 * (1.0 - depth * 0.5));
-            if v - top < 0.006 {
-                col = scale(col, 0.8);
-            }
-            break;
-        }
-        let drift = noise1(u * a * 0.6 + t * 0.012 + v * 2.5, k.seed ^ 21);
-        col = mix(col, mist, smooth(0.55, 0.9, drift) * 0.25);
-        add(col, [1.0; 3], (rand2(x as i32, y as i32, 99) - 0.5) * 0.025)
-    });
-}
 pub fn nebula(c: &mut Canvas, k: &Ctx) {
     let p = &k.colors;
     let (a, t) = (c.aspect(), k.time);
@@ -415,147 +367,6 @@ pub fn nebula(c: &mut Canvas, k: &Ctx) {
         let lane = noise2(qx * 3.0, qy * 3.0, k.seed ^ 24);
         col = scale(col, 1.0 - smooth(0.6, 0.9, lane) * 0.35 * dens);
         add(col, p[4], stars(x, y, 0.0, k, 1.0) * 0.9)
-    });
-}
-pub fn petals(c: &mut Canvas, k: &Ctx) {
-    let p = &k.colors;
-    let (w, h, a, t) = (c.w, c.h, c.aspect(), k.time);
-    let hill = ridge(w, a, 0.78, 0.1, 0.9, k.seed ^ 21, false);
-    let low = ridge(w, a, 0.9, 0.08, 1.6, k.seed ^ 23, false);
-    c.fill(|x, _, _, v| {
-        let mut col = mix(mix(p[1], p[0], 0.3), mix(p[2], p[3], 0.4), v.powf(1.2));
-        if v > hill[x] {
-            col = mix(p[1], p[2], 0.35);
-        }
-        if v > low[x] {
-            col = mix(p[0], p[1], 0.6);
-        }
-        col
-    });
-    for i in 0..70u32 {
-        let depth = 0.4 + 0.6 * k.rnd(500 + i);
-        let fall = (0.02 + 0.03 * k.rnd(600 + i)) * depth;
-        let y = ((k.rnd(700 + i) + t * fall).rem_euclid(1.2)) - 0.1;
-        let sway = 0.05 * (t * 0.5 * depth + i as f32).sin() + t * 0.01 * depth;
-        let x = (k.rnd(800 + i) * a + sway).rem_euclid(a) / a;
-        let size = h as f32 * (0.006 + 0.012 * depth) * (1.0 + 0.2 * k.pulse);
-        let spin = t * (0.6 + k.rnd(900 + i)) + i as f32;
-        let color = mix(p[4], p[3], k.rnd(1000 + i));
-        c.ellipse(
-            x * w as f32,
-            y * h as f32,
-            size * 1.6,
-            size * (0.35 + 0.65 * spin.cos().abs()),
-            spin * 0.5,
-            color,
-            0.55 + 0.4 * depth,
-            1.2 - depth,
-        );
-    }
-}
-pub fn topo(c: &mut Canvas, k: &Ctx) {
-    let p = &k.colors;
-    let (w, h, a, t) = (c.w, c.h, c.aspect(), k.time);
-    let mut field = vec![0.0f32; w * h];
-    for y in 0..h {
-        for x in 0..w {
-            let (u, v) = (x as f32 / w as f32, y as f32 / h as f32);
-            field[y * w + x] = fbm2(u * a * 1.3 + t * 0.01, v * 1.3 + t * 0.006, k.seed, 4);
-        }
-    }
-    let levels = 14.0;
-    let shift = t * 0.04;
-    let shine = 0.55 + 0.6 * k.pulse;
-    c.fill(|x, y, _, _| {
-        let f = field[y * w + x];
-        let gx = field[y * w + (x + 1).min(w - 1)] - field[y * w + x.saturating_sub(1)];
-        let gy = field[(y + 1).min(h - 1) * w + x] - field[y.saturating_sub(1) * w + x];
-        let slope = (gx.hypot(gy) * 0.5 * levels).max(1e-4);
-        let e = f * levels + shift;
-        let near = (e - e.round()).abs() / slope;
-        let major = (e.round() as i32).rem_euclid(5) == 0;
-        let width = if major { 1.4 } else { 0.8 };
-        let line = (width - near).clamp(0.0, 1.0);
-        let base = scale(ramp(p, (f - 0.25) * 1.6), 0.42);
-        add(
-            base,
-            if major { p[4] } else { p[3] },
-            line * shine * if major { 1.0 } else { 0.6 },
-        )
-    });
-}
-pub fn halftone(c: &mut Canvas, k: &Ctx) {
-    let p = &k.colors;
-    let (h, a, t) = (c.h as f32, c.aspect(), k.time);
-    let cell = (h / 20.0).max(4.0);
-    let (ox, oy) = (k.rnd(1) * a, k.rnd(2));
-    let screens = [(0.26f32, p[2]), (1.31f32, p[4])];
-    c.fill(|x, y, u, v| {
-        let mut col = mix(p[0], p[1], v * 0.5);
-        for (n, &(angle, ink)) in screens.iter().enumerate() {
-            let (s, co) = angle.sin_cos();
-            let (px, py) = (x as f32 * co + y as f32 * s, y as f32 * co - x as f32 * s);
-            let (gx, gy) = ((px / cell).floor() + 0.5, (py / cell).floor() + 0.5);
-            let (dx, dy) = (px - gx * cell, py - gy * cell);
-            let wave = ((u * a - ox).hypot(v - oy) * 7.0 - t * 0.9 + n as f32 * 1.7).sin();
-            let field = noise2(gx * 0.11 + t * 0.03, gy * 0.11, k.seed ^ n as u32);
-            let amount = (0.25 + 0.5 * field + 0.25 * wave).clamp(0.0, 1.0);
-            let r = cell * 0.5 * amount.sqrt() * (1.0 + 0.25 * k.pulse);
-            let edge = (r - dx.hypot(dy) + 0.5).clamp(0.0, 1.0);
-            col = add(col, ink, edge * 0.7);
-        }
-        col
-    });
-}
-pub fn paper(c: &mut Canvas, k: &Ctx) {
-    let p = &k.colors;
-    let (w, h, a, t) = (c.w, c.h, c.aspect(), k.time);
-    let hills: Vec<Vec<f32>> = (0..6u32)
-        .map(|i| {
-            let f = i as f32;
-            let sway = 0.008 * (t * 0.25 + f * 1.3).sin();
-            (0..w)
-                .map(|x| {
-                    let px = x as f32 / w as f32 * a * (0.7 + 0.22 * f) + k.rnd(50 + i) * 30.0;
-                    0.36 + 0.1 * f + sway
-                        - (0.12 + 0.03 * f) * fbm1(px, k.seed.wrapping_add(i * 57), 3)
-                })
-                .collect()
-        })
-        .collect();
-    let (sx, sy) = (0.2 + 0.6 * k.rnd(4), 0.22 + 0.08 * k.rnd(5));
-    let reach = 7.0 / h as f32;
-    c.fill(|x, _, u, v| {
-        let mut col = mix(p[1], mix(p[2], p[3], 0.4), v.powf(1.3));
-        let d = ((u - sx) * a).hypot(v - sy);
-        col = mix(col, p[4], 1.0 - smooth(0.07, 0.076 + 0.006 * k.pulse, d));
-        col = add(col, p[4], (-d * 6.0).exp() * 0.2 * (1.0 + k.pulse));
-        let mut layer = None;
-        for i in (0..6).rev() {
-            if v >= hills[i][x] {
-                layer = Some(i);
-                break;
-            }
-        }
-        let front = match layer {
-            Some(i) => {
-                let depth = i as f32 / 5.0;
-                let sky = mix(p[3], p[4], 0.3);
-                col = mix(ramp(p, 0.8 - 0.75 * depth), sky, (1.0 - depth) * 0.45);
-                let rim = (1.0 - (v - hills[i][x]) * h as f32 / 2.0).max(0.0);
-                col = add(col, p[4], rim * (0.18 - 0.1 * depth));
-                i + 1
-            }
-            None => 0,
-        };
-        if front < 6 {
-            let gap = hills[front][x] - v;
-            if gap > 0.0 {
-                col = scale(col, 1.0 - 0.35 * (-gap / reach).exp());
-            }
-        }
-        let grain = noise2(u * a * 60.0, v * 60.0, k.seed ^ 71) - 0.5;
-        add(col, [1.0; 3], grain * 0.03)
     });
 }
 pub fn rain(c: &mut Canvas, k: &Ctx) {

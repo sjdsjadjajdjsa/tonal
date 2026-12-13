@@ -679,7 +679,11 @@ impl Controller {
             )
         };
         let studio = window.global::<ThemeStudio>();
-        let names: Vec<slint::SharedString> = Scene::ALL.iter().map(|s| s.label().into()).collect();
+        let names: Vec<slint::SharedString> = Scene::SHOWN
+            .iter()
+            .chain([&Scene::Picture])
+            .map(|s| s.label().into())
+            .collect();
         studio.set_scenes(ModelRc::new(VecModel::from(names)));
         studio.set_palettes(ModelRc::new(VecModel::from(palettes(look.custom))));
         studio.set_gallery(cards(&scenes::gallery(), &look));
@@ -717,7 +721,7 @@ impl Controller {
         st.set_name(look.name.as_str().into());
         st.set_detail(look.detail().into());
         st.set_code(look.to_code().into());
-        st.set_scene(look.scene.index() as i32);
+        st.set_scene(look.scene.shown_index() as i32);
         st.set_palette(scenes::palette_index(&look.palette) as i32);
         st.set_style(look.style.index() as i32);
         st.set_react(look.react.index() as i32);
@@ -796,7 +800,7 @@ impl Controller {
         let amount = value.parse::<f32>().unwrap_or(0.0).clamp(0.0, 1.0);
         match action {
             "scene" => {
-                let scene = Scene::at(index);
+                let scene = Scene::shown_at(index);
                 if scene == Scene::Picture && look.media.is_empty() {
                     return self.theme_pick_media();
                 }
@@ -1177,4 +1181,27 @@ impl Controller {
             None => self.status("That isn't a Tonal theme code".to_owned()),
         }
     }
+}
+
+/// Themes saved before 0.12 kept the old default grain, 0.35, which made scenes look
+/// rough; this clears exactly that value, leaving grain anyone chose themselves.
+/// True when something changed.
+pub(super) fn drop_old_grain(settings: &mut crate::model::Settings) -> bool {
+    const OLD_DEFAULT: f32 = 0.35;
+    // Once, on the first launch after updating from a version before 0.12.
+    let seen = &settings.seen_version;
+    if !seen.is_empty() && !crate::integrations::update::newer("0.12.0", seen) {
+        return false;
+    }
+    let mut changed = false;
+    let looks = std::iter::once(&mut settings.theme)
+        .chain(settings.saved_themes.iter_mut())
+        .chain(settings.playlist_themes.values_mut());
+    for look in looks {
+        if (look.grain - OLD_DEFAULT).abs() < 1e-4 {
+            look.grain = 0.0;
+            changed = true;
+        }
+    }
+    changed
 }

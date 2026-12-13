@@ -32,14 +32,16 @@ impl Renderer {
         size: (u32, u32),
     ) -> Frame {
         let (w, h) = (size.0.max(1), size.1.max(1));
-        // Christmas draws at full size; crossfades into or out of it use the small canvas.
-        if look.scene == Scene::Winter && from.is_none() {
-            let ctx = ctx_for(look, time, audio);
-            let Self { winter, haze, .. } = self;
-            let (image, frost) = winter.frame(look, &ctx, (w, h), |small| {
-                frost_from(haze, small, w / 2, h / 2)
-            });
-            return Frame { image, frost };
+        // Illustrated scenes draw at full size. A crossfade into or out of one draws
+        // both sides at full size and blends them, so nothing jumps when it ends.
+        let old_illustrated = from.is_some_and(|(old, _)| illustrated(old.scene));
+        if illustrated(look.scene) || old_illustrated {
+            let new = self.full(look, time, audio, (w, h), false);
+            let Some((old, mix)) = from else {
+                return new;
+            };
+            let before = self.full(old, time, audio, (w, h), true);
+            return blend(before, new, mix);
         }
         let fine = from.map_or(1.0, |(old, _)| detail(old.scene));
         let (cw, ch) = canvas_size(w, h, detail(look.scene).min(fine));
@@ -69,6 +71,50 @@ impl Renderer {
         Frame { image, frost }
     }
 
+    /// One look drawn on its own at full size; `back` uses the second canvas, for the
+    /// side a crossfade is leaving.
+    fn full(
+        &mut self,
+        look: &Preset,
+        time: f32,
+        audio: Audio,
+        size: (u32, u32),
+        back: bool,
+    ) -> Frame {
+        let (w, h) = size;
+        let Self {
+            front,
+            back: behind,
+            haze,
+            frame,
+            winter,
+        } = self;
+        if illustrated(look.scene) {
+            let ctx = ctx_for(look, time, audio);
+            let (image, frost) = winter.frame(look, &ctx, size, |small| {
+                frost_from(haze, small, w / 2, h / 2)
+            });
+            return Frame { image, frost };
+        }
+        let canvas = if back { behind } else { front };
+        let (cw, ch) = canvas_size(w, h, detail(look.scene));
+        canvas.resize(cw, ch);
+        paint_look(canvas, look, time, audio);
+        *frame = frame.wrapping_add(1);
+        let mut image = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
+        upscale(
+            canvas,
+            image.make_mut_bytes(),
+            w as usize,
+            h as usize,
+            3,
+            look.grain,
+            *frame,
+        );
+        let frost = (look.style == Style::Glass).then(|| frost_from(haze, canvas, w / 2, h / 2));
+        Frame { image, frost }
+    }
+
     /// A decoded picture or video frame, dimmed like the scenes, with its frosted copy for glass.
     pub fn media_frame(&mut self, mut px: Vec<u8>, size: (u32, u32), look: &Preset) -> Frame {
         let (w, h) = (size.0.max(1) as usize, size.1.max(1) as usize);
@@ -94,6 +140,34 @@ impl Renderer {
     fn frost(&mut self, w: u32, h: u32) -> SharedPixelBuffer<Rgb8Pixel> {
         frost_from(&mut self.haze, &self.front, w, h)
     }
+}
+
+/// Scenes drawn from an illustration at full size (src/scenes/christmas.rs).
+fn illustrated(scene: Scene) -> bool {
+    scene.kept() == Scene::Winter
+}
+
+/// `before` fading into `after` as `mix` runs 0 to 1, eased at both ends.
+fn blend(before: Frame, mut after: Frame, mix: f32) -> Frame {
+    let t = mix.clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    let k = (t * 256.0) as u32;
+    let fade = |a: &SharedPixelBuffer<Rgb8Pixel>, b: &mut SharedPixelBuffer<Rgb8Pixel>| {
+        // A window resized mid-fade can leave the two at different sizes: show the new one.
+        if (a.width(), a.height()) != (b.width(), b.height()) {
+            return;
+        }
+        for (o, n) in a.as_bytes().iter().zip(b.make_mut_bytes()) {
+            *n = ((u32::from(*o) * (256 - k) + u32::from(*n) * k) >> 8) as u8;
+        }
+    };
+    fade(&before.image, &mut after.image);
+    match (&before.frost, &mut after.frost) {
+        (Some(a), Some(b)) => fade(a, b),
+        (Some(a), None) if t < 0.5 => after.frost = Some(a.clone()),
+        _ => {}
+    }
+    after
 }
 
 /// `src` blurred and lifted into a `w` by `h` image, using `haze` as scratch.
