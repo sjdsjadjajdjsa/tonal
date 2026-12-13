@@ -287,7 +287,10 @@ export component AppWindow inherits Window {
     private property <int> panel-lines: 4;
     private property <bool> short-mixes;
     private property <bool> roomy;
+    // The sidebar's list fills sooner than the page, so it tightens at a taller size.
+    private property <bool> dense-side;
     changed height => {
+        root.dense-side = root.height < 780px;
         Menus.window-height = self.height;
         root.short = root.height < 700px;
         root.tiny = root.height < 600px;
@@ -400,7 +403,7 @@ export component AppWindow inherits Window {
     // The full now playing view's backdrop, behind the player bar too, so there's
     // no seam round it.
     if root.now-open && !root.mini: Rectangle {
-        background: Theme.background;
+        background: Theme.background.with-alpha(1);
         Image { width: root.width; height: root.height; source: root.ambient; image-fit: fill; }
         Rectangle { background: #00000040; }
     }
@@ -484,6 +487,7 @@ export component AppWindow inherits Window {
                 min-height: 0px;
                 Sidebar {
                     floating: true;
+                    dense: root.dense-side;
                     opacity: root.opened || !Motion.on ? 1 : 0;
                     animate opacity { duration: Motion.on ? 380ms : 0ms; easing: Ease.arrive; }
                     top-inset: root.titlebar-inset;
@@ -513,7 +517,7 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     visible: !root.now-open;
                     clip: true;
-                    background: ThemeStudio.on ? #00000057 : transparent;
+                    background: ThemeStudio.on ? #0000006e : transparent;
                     border-radius: 16px;
                     Reveal {
                     key: root.page + "/" + root.home-tab + "/" + root.local-view + "/" + root.heading;
@@ -850,7 +854,8 @@ export component AppWindow inherits Window {
                                 if root.roomy: covers := Rectangle {
                                     vertical-stretch: 0;
                                     private property <bool> both: root.recent-albums.length > 0 && root.new-releases.length > 0;
-                                    private property <length> half: (self.width - 20px) / 2;
+                                    // The same 10px gap as the mix cards above, so the columns line up.
+                                    private property <length> half: (self.width - 10px) / 2;
                                     height: max(jump.preferred-height, fresh.preferred-height);
                                     jump := CardGrid {
                                         x: 0;
@@ -1027,6 +1032,7 @@ export component AppWindow inherits Window {
                         }
                         if root.panel == "eq": EqPanel {
                             padding-left: 8px;
+                            compact: root.short;
                             accent: root.wave-accent;
                             init => {
                                 root.eq-width = self.graph-width;
@@ -1034,6 +1040,11 @@ export component AppWindow inherits Window {
                                 root.eq-resized();
                             }
                             changed graph-width => {
+                                root.eq-width = self.graph-width;
+                                root.eq-height = self.graph-height;
+                                root.eq-resized();
+                            }
+                            changed graph-height => {
                                 root.eq-width = self.graph-width;
                                 root.eq-height = self.graph-height;
                                 root.eq-resized();

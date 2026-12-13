@@ -121,6 +121,9 @@ export component MixTile inherits Rectangle {
 export component MixCard inherits Rectangle {
     in property <CardRow> card;
     callback clicked;
+    // Equal shares of the row, whatever the names, so the columns below line up.
+    min-width: 0px;
+    preferred-width: 0px;
     height: 64px;
     border-radius: Theme.radius-l;
     background: tap.has-hover ? Theme.hover : Theme.raised;
@@ -155,8 +158,8 @@ export component MixCard inherits Rectangle {
             alignment: center;
             spacing: 2px;
             horizontal-stretch: 1;
-            Label { text: root.card.title; font-size: 13.5px; font-weight: 650; }
-            Label { text: root.card.subtitle; font-size: 11.5px; color: Theme.muted; }
+            Label { text: root.card.title; font-size: 13.5px; font-weight: 650; overflow: elide; }
+            Label { text: root.card.subtitle; font-size: 11.5px; color: Theme.muted; overflow: elide; }
         }
         if tap.has-hover: VerticalLayout {
             alignment: center;
@@ -386,8 +389,10 @@ export component ArtistView inherits Rectangle {
     callback album(int);
     callback open-card(string, int);
     scroller := ScrollView {
+        // A gutter for the scroll bar, so it never lies on the cards.
         VerticalLayout {
-            width: scroller.visible-width;
+            x: 0;
+            width: scroller.visible-width - 16px;
             padding-bottom: 24px;
             spacing: 22px;
             Header {
@@ -439,8 +444,10 @@ export component AlbumGrid inherits Rectangle {
     in property <string> empty-text;
     callback open(int);
     scroller := ScrollView {
+        // A gutter for the scroll bar, so it never lies on the cards.
         VerticalLayout {
-            width: scroller.visible-width;
+            x: 0;
+            width: scroller.visible-width - 16px;
             padding-bottom: 24px;
             CardGrid { kind: "local-album"; cards: root.cards; open(i) => { root.open(i); } }
         }
@@ -462,8 +469,10 @@ export component StatsView inherits Rectangle {
     in property <[CardRow]> albums;
     callback open(string, int);
     scroller := ScrollView {
+        // A gutter for the scroll bar, so it never lies on the cards.
         VerticalLayout {
-            width: scroller.visible-width;
+            x: 0;
+            width: scroller.visible-width - 16px;
             padding-bottom: 24px;
             spacing: 22px;
             CardGrid { heading: "Artists"; kind: "top-artist"; cards: root.artists; round: true; open(i) => { root.open("top-artist", i); } }

@@ -237,7 +237,8 @@ export component PlayerBar inherits Rectangle {
                 Scrubber { value: root.position; maximum: root.duration; wavy: true; playing: !root.paused; changed(v) => { root.seek(v); } }
                 total-box := Rectangle {
                     width: 40px;
-                    total-text := Label { text: root.total; font-size: 11px; color: Theme.muted; }
+                    // Until a song's length is known, "0:00" rather than a gap.
+                    total-text := Label { text: root.total != "" ? root.total : "0:00"; font-size: 11px; color: Theme.muted; }
                     // Hangs past the column so the scrubber stays centred under the play
                     // button, and only shows when it clears the buttons on the right.
                     if root.show-quality
@@ -311,8 +312,8 @@ export component PlayerBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 spacing: 3px;
-                Label { text: root.title; font-size: 13.5px; font-weight: 600; }
-                Label { text: root.artist; font-size: 11.5px; color: Theme.muted; }
+                Label { text: root.has-track ? root.title : "Nothing playing"; font-size: 13.5px; font-weight: 600; overflow: elide; }
+                Label { text: root.has-track ? root.artist : "Pick a song to start"; font-size: 11.5px; color: Theme.muted; overflow: elide; }
             }
             VerticalLayout { alignment: start; IconButton { icon: Icons.expand; size: 28px; icon-size: 15px; clicked => { root.command("mini"); } } }
         }

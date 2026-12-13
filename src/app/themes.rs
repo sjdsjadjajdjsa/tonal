@@ -723,11 +723,12 @@ fn style_colors(style: Style, accent: Color) -> [Color; 11] {
     match style {
         Style::Clear => [
             0x2e000000, 0x3d000000, 0x24000000, 0x0bffffff, 0x13ffffff, 0x17ffffff, 0x14ffffff,
-            0xfff3f3f5, 0xffa2a2a8, 0xff6e6e74, 0xff1c1c1f,
+            0xfff3f3f5, 0xffa2a2a8, 0xff85858c, 0xff1c1c1f,
         ]
         .map(argb),
         Style::Glass => [
-            0x14ffffff, 0x18ffffff, 0x14ffffff, 0x12ffffff, 0x20ffffff, 0x26ffffff, 0x30ffffff,
+            // Fills a step brighter than the other styles: they sit on bright frosted glass.
+            0x14ffffff, 0x18ffffff, 0x14ffffff, 0x1cffffff, 0x2cffffff, 0x34ffffff, 0x30ffffff,
             0xfffafafa, 0xffc8c8d0, 0xff8e8e96, 0xf0222228,
         ]
         .map(argb),
@@ -749,7 +750,7 @@ fn style_colors(style: Style, accent: Color) -> [Color; 11] {
         }
         Style::Solid => [
             0xf00f0f12, 0xf40f0f12, 0xee0f0f12, 0x0dffffff, 0x16ffffff, 0x1affffff, 0x14ffffff,
-            0xfff3f3f5, 0xffa2a2a8, 0xff6e6e74, 0xff1c1c1f,
+            0xfff3f3f5, 0xffa2a2a8, 0xff85858c, 0xff1c1c1f,
         ]
         .map(argb),
     }

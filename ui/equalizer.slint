@@ -38,6 +38,8 @@ component Chip inherits Rectangle {
 /// The equalizer: preset chips, a headphone correction underneath, and a curve with one
 /// handle per band. Up and down sets a band's gain, sideways its frequency.
 export component EqPanel inherits VerticalLayout {
+    /// A short window: a lower graph, so everything fits.
+    in property <bool> compact;
     in property <[float]> gains;
     /// Where each band sits on the 20 Hz to 20 kHz log axis, 0 to 1.
     in property <[float]> spots;
@@ -294,7 +296,7 @@ export component EqPanel inherits VerticalLayout {
 
     // Square: the curve's fill runs to the edges, and the renderer can't round it.
     graph := Rectangle {
-        height: 176px;
+        height: root.compact ? 112px : 176px;
         background: Theme.text.with-alpha(0.025);
         clip: true;
 

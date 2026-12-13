@@ -15,7 +15,7 @@ export global Theme {
     in-out property <color> border: #ffffff14;
     in-out property <color> text: #f3f3f5;
     in-out property <color> muted: #a2a2a8;
-    in-out property <color> faint: #6e6e74;
+    in-out property <color> faint: #85858c;
     in-out property <color> on-accent: #111113;
     in-out property <color> popup: #1c1c1f;
     in-out property <length> radius-s: 6px;
@@ -436,7 +436,8 @@ export component Switch inherits Rectangle {
     height: 22px;
     border-radius: 11px;
     opacity: root.enabled ? 1 : 0.4;
-    background: root.checked ? Theme.accent : Theme.raised;
+    // Off is a light track of its own, visible on any theme.
+    background: root.checked ? Theme.accent : Theme.text.with-alpha(0.18);
     animate background { duration: 150ms; }
     // The knob stretches while held, then springs across.
     Rectangle {
@@ -646,7 +647,12 @@ export component TextField inherits Rectangle {
                     if !self.has-focus { root.committed(self.text); }
                 }
             }
+            // Laid over the input exactly, so it starts where typing starts.
             if root.text == "": Label {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                vertical-alignment: center;
                 text: root.placeholder;
                 color: Theme.faint;
                 font-size: 13.5px;

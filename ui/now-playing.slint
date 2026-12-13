@@ -51,7 +51,8 @@ export component NowPlayingView inherits Rectangle {
     TouchArea { }
     // The cover, blurred and darkened, fills the view; the theme's own background
     // shows when there's none.
-    Rectangle { background: Theme.background; }
+    // Opaque: nothing of the page underneath may show through.
+    Rectangle { background: Theme.background.with-alpha(1); }
     Image {
         width: root.width;
         height: root.height;
@@ -63,7 +64,8 @@ export component NowPlayingView inherits Rectangle {
     Rectangle {
         width: root.width;
         height: root.height;
-        background: @radial-gradient(circle, root.accent.with-alpha(0.26) 0%, root.accent.with-alpha(0.08) 45%, transparent 75%);
+        // Faint: a strong glow shows its steps as rings.
+        background: @radial-gradient(circle, root.accent.with-alpha(0.12) 0%, root.accent.with-alpha(0.04) 50%, transparent 80%);
     }
 
     if root.waves: Waves {
