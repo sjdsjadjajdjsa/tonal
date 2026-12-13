@@ -29,6 +29,12 @@ pub struct State {
     pub muted_from: Option<f64>,
     pub toast: u64,
     pub notices: super::notices::Notices,
+    /// Songs autoplay added, so the queue can mark them and removing one turns it down.
+    pub autoplay_ids: std::collections::HashSet<String>,
+    /// Songs skipped this session, which autoplay doesn't build on.
+    pub skipped_now: std::collections::HashSet<String>,
+    /// The song that last played to its end, so moving on from it isn't a skip.
+    pub finished: Option<String>,
     /// The cover behind the album backdrop, so songs from one album keep it.
     pub ambient_url: Option<String>,
     /// The release page for the notes dialog's "View on GitHub".
@@ -76,6 +82,9 @@ impl State {
             notices: Default::default(),
             notes_page: String::new(),
             ambient_url: None,
+            autoplay_ids: Default::default(),
+            skipped_now: Default::default(),
+            finished: None,
             warned_youtube_runtime: false,
             youtube_retried: Default::default(),
             swapped: Default::default(),

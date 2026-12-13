@@ -80,17 +80,18 @@ impl Controller {
             self.theme_playing_from(playlist);
         }
     }
+    /// "Start radio": songs like `track` after the queue, chosen the way autoplay
+    /// chooses (no junk uploads, recent repeats or songs you turned down).
     pub(super) fn radio(&self, track: Track) {
         let this = self.clone();
         tokio::spawn(async move {
-            if let Some(mut tracks) = this.result(crate::sources::radio(&track, 20).await) {
-                {
-                    let s = this.state.lock();
-                    tracks.retain(|t| !s.queue.iter().any(|q| q.id == t.id));
-                }
-                this.playable(&mut tracks);
-                this.player.enqueue(tracks, crate::player::Place::End);
-            }
+            let Some(mix) = this.result(crate::sources::radio(&track, 30).await) else {
+                return;
+            };
+            let queue = this.state.lock().queue.clone();
+            let mut tracks = super::autoplay::pick_like(&this.library, mix, &queue, &track);
+            this.playable(&mut tracks);
+            this.player.enqueue(tracks, crate::player::Place::End);
         });
     }
     /// Tells Discord what plays now, or clears it while paused, stopped or turned off.
@@ -138,17 +139,31 @@ impl Controller {
                 current,
             } => {
                 self.remote(&mut tracks);
-                {
+                let auto: Vec<bool> = {
                     let mut s = self.state.lock();
                     s.queue = tracks.clone();
                     s.queue_keys = keys;
                     s.index = current;
-                }
+                    // Forget autoplay songs that have left the queue.
+                    let queued: std::collections::HashSet<&str> =
+                        tracks.iter().map(|t| t.id.as_str()).collect();
+                    s.autoplay_ids.retain(|id| queued.contains(id.as_str()));
+                    tracks
+                        .iter()
+                        .map(|t| s.autoplay_ids.contains(&t.id))
+                        .collect()
+                };
+                let upcoming = auto.iter().skip(current.map_or(0, |i| i + 1)).any(|a| *a);
                 let library = self.library.clone();
                 let queue = tracks.clone();
                 self.ui(move |w| {
-                    models::update(w.get_queue(), models::rows(&library, &queue));
+                    let mut rows = models::rows(&library, &queue);
+                    for (row, auto) in rows.iter_mut().zip(auto) {
+                        row.auto = auto;
+                    }
+                    models::update(w.get_queue(), rows);
                     w.set_queue_current(current.map(|i| i as i32).unwrap_or(-1));
+                    w.set_queue_has_auto(upcoming);
                 });
                 self.artwork(tracks, true);
             }
@@ -160,6 +175,16 @@ impl Controller {
                         self.check_youtube_runtime();
                     }
                 }
+                let (previous, listened, finished) = {
+                    let mut s = self.state.lock();
+                    let previous = s.current.clone();
+                    let finished = s
+                        .finished
+                        .take()
+                        .is_some_and(|id| previous.as_ref().is_some_and(|p| p.id == id));
+                    (previous, s.played, finished)
+                };
+                self.note_skip(previous, listened, finished, track.as_ref());
                 let initial_position = {
                     let mut s = self.state.lock();
                     s.current = track.clone();
@@ -372,20 +397,13 @@ impl Controller {
                 w.set_buffering(buffering);
             }),
             PlayerEvent::NearQueueEnd => {
-                let seed = {
-                    let s = self.state.lock();
-                    if s.settings.autoplay {
-                        s.current.clone()
-                    } else {
-                        None
-                    }
-                };
-                if let Some(t) = seed {
-                    self.radio(t);
+                if self.state.lock().settings.autoplay {
+                    self.smart_radio();
                 }
             }
             PlayerEvent::TrackFinished(track) => {
                 log::debug!("Finished {}", track.id);
+                self.state.lock().finished = Some(track.id);
             }
             PlayerEvent::Quality(tag) => self.ui(move |w| w.set_now_quality(tag.into())),
             PlayerEvent::Devices(devices) => {

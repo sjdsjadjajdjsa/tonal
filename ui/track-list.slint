@@ -12,6 +12,8 @@ export struct TrackRow {
     liked: bool,
     art: image,
     artists: [string],
+    /// Added by autoplay (src/app/autoplay.rs).
+    auto: bool,
 }
 
 export component Artwork inherits Rectangle {
@@ -165,11 +167,24 @@ component TrackItem inherits Rectangle {
                 preferred-width: 0px;
                 alignment: center;
                 spacing: 3px;
-                Label {
-                    text: root.track.title;
-                    font-size: 13.5px;
-                    font-weight: 600;
-                    color: root.playing ? Theme.accent : Theme.text;
+                HorizontalLayout {
+                    spacing: 5px;
+                    if root.track.auto: VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            width: 11px;
+                            height: 11px;
+                            data: Icons.sparkle;
+                            filled: true;
+                            tint: Theme.muted;
+                        }
+                    }
+                    Label {
+                        text: root.track.title;
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        color: root.playing ? Theme.accent : Theme.text;
+                    }
                 }
                 artist-link := LinkText {
                     text: root.track.artist;

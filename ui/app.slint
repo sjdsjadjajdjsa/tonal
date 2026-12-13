@@ -45,6 +45,8 @@ export component AppWindow inherits Window {
     in property <[LyricRow]> lyrics;
     in property <int> lyric-index: -1;
     in property <int> queue-current: -1;
+    /// Some songs still to come were picked by autoplay; the queue offers to refresh them.
+    in property <bool> queue-has-auto;
     in-out property <string> query;
     in-out property <string> page: "Home";
     in property <string> heading: "Home";
@@ -696,6 +698,10 @@ export component AppWindow inherits Window {
                                         changed pressed => { root.eq-compare(self.pressed); }
                                     }
                                 }
+                            }
+                            if root.panel == "queue" && root.queue-has-auto: VerticalLayout {
+                                alignment: center;
+                                IconButton { icon: Icons.sparkle; size: 30px; icon-size: 16px; clicked => { root.command("autoplay-refresh"); } }
                             }
                             if root.panel == "queue" && root.queue.length > 0: VerticalLayout {
                                 alignment: center;

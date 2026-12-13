@@ -220,6 +220,7 @@ impl Controller {
             "save-settings" => self.save_settings(),
             "update-ytdlp" => self.update_ytdlp(),
             "update" => self.update_tonal(),
+            "autoplay-refresh" => self.refresh_autoplay(),
             c if c.starts_with("about:") => self.about(&c[6..]),
             "rescan" => self.rescan(),
             "spotify-login" => self.spotify_login(),

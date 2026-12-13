@@ -1,3 +1,4 @@
+mod autoplay;
 mod browse;
 mod collection;
 mod controller;
@@ -380,6 +381,7 @@ pub fn run() -> anyhow::Result<()> {
             if action == "jump" {
                 c.player.jump(i as usize);
             } else {
+                c.turned_down(i as usize);
                 c.player.remove(i as usize);
             }
         }
