@@ -36,12 +36,14 @@ Stream YouTube Music, SoundCloud and Audius, play your own files and bring your 
 ### Listen
 
 - **Artists and albums:** click any artist or album name to open its page: photo, popular songs, albums, singles and similar artists, or an album with every track. Back and forward work with the arrows, Alt+←/→ and the mouse side buttons.
-- **One search, four sources:** YouTube Music, SoundCloud, Audius and your local files. YouTube results come straight from YouTube Music, in under a second.
-- **Now playing:** click the cover in the player bar (or `Ctrl` `N`) for a big cover, the waves and synced lyrics.
+- **One search, four sources:** YouTube Music, SoundCloud, Audius and your local files. Suggestions appear as you type, your recent searches wait in the empty box, and a "Top results" row puts the artist and their albums above the songs.
+- **Now playing:** on wide windows a panel beside the page shows the big cover, the lyrics around the current line and what's up next. Click the cover (or `Ctrl` `N`) for the full view: the song's cover blurred behind everything, with karaoke-style lyrics.
 - **Good playback:** gapless, crossfade, volume levelling, shuffle and repeat, all done by mpv.
-- **Radio:** when the queue runs out, Tonal keeps going with similar songs.
+- **Smart autoplay:** when the queue runs out, Tonal keeps going with songs like the last few you played. It skips what you heard lately, junk uploads (sped up, nightcore, karaoke) and anything you skipped or turned down, spaces artists out and learns what you like. Its picks are marked in the queue, with a button for a fresh batch.
+- **Made for you:** mixes built from your listening and new releases from your artists, on Home.
+- **Smart shuffle:** shuffle a playlist and Tonal can mix in a few fitting songs.
 - **Synced lyrics** from [LRCLIB](https://lrclib.net), highlighted line by line.
-- **Equalizer:** drag six points on a smooth curve, or pick a preset. Hold the compare button to hear the song without it.
+- **Equalizer:** drag six points on a smooth curve, or pick a preset named for how it sounds (Bass boost, Clear vocals, Party, Late night, Lo-fi and more). Hold the compare button to hear the song without it.
 
 ### Your library
 
@@ -53,7 +55,8 @@ Stream YouTube Music, SoundCloud and Audius, play your own files and bring your 
 
 ### Make it yours
 
-- **Living themes:** 15 animated background scenes (aurora, dunes, ocean tide, misty pines, liquid glass, synthwave, sakura petals, city rain and more), 18 color palettes, endless seed variants that can crossfade on a timer, four panel styles (Clear, Glass, Neon, Solid) and optional music reactivity. A "From the album" palette follows the playing song's cover, playlists can keep their own theme, and themes can be shared as a short code. The default Classic look paints nothing and costs 0% CPU.
+- **Living themes:** illustrated scenes drawn sharp at full size (a snowy Christmas eve, misty pines with fireflies, golden-hour dunes, a moonlit coast, a neon city in the rain) and animated ones (northern lights, liquid glass, outrun, deep space, ribbons), color palettes, seed variants that can crossfade on a timer, four panel styles (Clear, Glass, Neon, Solid) and optional music reactivity. A "From the album" palette follows the playing song's cover, playlists can keep their own theme, and themes can be shared as a short code.
+- **Album backdrop:** on the default Classic look, a soft blur of the playing song's cover fills the window and fades from song to song.
 - **Your own themes:** pick your own five colours, or put your own picture, GIF or video behind Tonal and let its colours tint the rest. Export a theme as a `.tonaltheme` file (the picture goes inside it), and import one with the Import button or by dropping it on the window. Inside is a plain `theme.toml` you can edit by hand.
 - **Album colors:** the waves and the equalizer take a soft color from the cover.
 - **Flowing visualizer:** a soft wave across the bottom of the window that moves with the music. It only runs while something plays, and settles into a still line when you pause.
@@ -62,6 +65,7 @@ Stream YouTube Music, SoundCloud and Audius, play your own files and bring your 
 
 - **Desktop integration:** media keys and MPRIS, so your keyboard, bar widgets and `playerctl` all work.
 - **Mini player** and **scrobbling** to Last.fm and ListenBrainz.
+- **Native menus** on macOS and Windows, a keyboard shortcuts sheet (press `?`), and notices for updates with what's new in each one.
 
 </details>
 
