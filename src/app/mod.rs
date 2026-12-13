@@ -4,6 +4,7 @@ mod collection;
 mod controller;
 #[cfg(feature = "debug-hooks")]
 mod debug;
+mod discover;
 mod equalizer;
 mod integrations;
 mod library_actions;
@@ -174,6 +175,8 @@ pub fn run() -> anyhow::Result<()> {
     window.set_top_artists(ModelRc::new(VecModel::<crate::CardRow>::default()));
     window.set_top_albums(ModelRc::new(VecModel::<crate::CardRow>::default()));
     window.set_recent_albums(ModelRc::new(VecModel::<crate::CardRow>::default()));
+    window.set_home_mixes(ModelRc::new(VecModel::<crate::CardRow>::default()));
+    window.set_new_releases(ModelRc::new(VecModel::<crate::CardRow>::default()));
     window.set_album_colors(settings.album_colors);
     window.set_ambient_on(settings.ambient);
     window.set_greeting(greeting().into());

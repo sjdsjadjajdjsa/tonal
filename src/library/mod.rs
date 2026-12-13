@@ -603,7 +603,8 @@ impl Library {
         )
     }
 
-    fn load_json<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
+    /// A value stored under `key` in the key-value table, as JSON.
+    pub fn load_json<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
         let json: String = self
             .conn
             .lock()
@@ -612,7 +613,7 @@ impl Library {
         serde_json::from_str(&json).ok()
     }
 
-    fn save_json(&self, key: &str, value: &impl Serialize) -> anyhow::Result<()> {
+    pub fn save_json(&self, key: &str, value: &impl Serialize) -> anyhow::Result<()> {
         self.conn.lock().execute(
             "INSERT INTO kv VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![key, serde_json::to_string(value)?],
@@ -646,6 +647,18 @@ impl Library {
             .query_map([since.unwrap_or(i64::MIN)], |row| {
                 Ok((row_track(row)?, row.get::<_, i64>(10)?.max(0) as u64))
             })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The last `limit` plays, newest first, each with when it played (ms since the epoch).
+    pub fn plays(&self, limit: usize) -> anyhow::Result<Vec<(Track, i64)>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS},p.played_at FROM plays p JOIN tracks t ON t.id=p.track_id
+            ORDER BY p.played_at DESC,p.rowid DESC LIMIT ?1"
+        ))?;
+        Ok(stmt
+            .query_map([limit as i64], |row| Ok((row_track(row)?, row.get(10)?)))?
             .collect::<rusqlite::Result<_>>()?)
     }
 
@@ -908,6 +921,8 @@ mod tests {
         let albums: Vec<_> = l.recent_albums(5)?.into_iter().map(|t| t.title).collect();
         assert_eq!(albums, ["Alpha", "Beta"]);
         assert_eq!(l.recent_albums(1)?.len(), 1);
+        let plays: Vec<_> = l.plays(2)?.into_iter().map(|(t, _)| t.id).collect();
+        assert_eq!(plays, [a2.id.clone(), b1.id.clone()]);
         let mut online = track("online");
         online.id = "yt:online".into();
         online.title = "Under 100% Pressure".into();

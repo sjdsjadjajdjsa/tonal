@@ -225,6 +225,39 @@ fn hash_str(s: &str) -> u32 {
 }
 
 impl Controller {
+    /// A mix of songs like each seed, in the seeds' order, and your taste to pick
+    /// from them with.
+    pub(super) async fn mixes_for(&self, seeds: &[Track]) -> (Vec<Vec<Track>>, Taste) {
+        let now = crate::library::now_ms();
+        let library = self.library.clone();
+        let taste =
+            tokio::task::spawn_blocking(move || library.taste(now - RECENT_MS, now - SKIPS_MS))
+                .await
+                .unwrap_or_default();
+        let local = if seeds.iter().any(|s| s.source == SourceKind::Local) {
+            self.library.local_tracks().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let mixes = futures::future::join_all(seeds.iter().enumerate().map(|(i, seed)| {
+            let local = &local;
+            async move {
+                if seed.source == SourceKind::Local {
+                    return from_library(seed, local, now as u32 ^ i as u32);
+                }
+                match crate::sources::radio(seed, PER_SEED).await {
+                    Ok(mix) => mix,
+                    Err(e) => {
+                        log::warn!("Autoplay from {}: {e:#}", seed.title);
+                        Vec::new()
+                    }
+                }
+            }
+        }))
+        .await;
+        (mixes, taste)
+    }
+
     /// Adds the next batch of autoplay songs to the end of the queue.
     pub(super) fn smart_radio(&self) {
         let (seeds, queue) = {
@@ -253,33 +286,7 @@ impl Controller {
         }
         let this = self.clone();
         tokio::spawn(async move {
-            let now = crate::library::now_ms();
-            let library = this.library.clone();
-            let taste =
-                tokio::task::spawn_blocking(move || library.taste(now - RECENT_MS, now - SKIPS_MS))
-                    .await
-                    .unwrap_or_default();
-            let local = if seeds.iter().any(|s| s.source == SourceKind::Local) {
-                this.library.local_tracks().unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            let mixes = futures::future::join_all(seeds.iter().enumerate().map(|(i, seed)| {
-                let local = &local;
-                async move {
-                    if seed.source == SourceKind::Local {
-                        return from_library(seed, local, now as u32 ^ i as u32);
-                    }
-                    match crate::sources::radio(seed, PER_SEED).await {
-                        Ok(mix) => mix,
-                        Err(e) => {
-                            log::warn!("Autoplay from {}: {e:#}", seed.title);
-                            Vec::new()
-                        }
-                    }
-                }
-            }))
-            .await;
+            let (mixes, taste) = this.mixes_for(&seeds).await;
             let mut tracks = pick(mixes, &queue, &seeds, &taste, BATCH);
             if tracks.is_empty() {
                 log::info!("Autoplay found nothing new to add");

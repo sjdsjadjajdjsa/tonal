@@ -56,6 +56,8 @@ pub struct State {
     pub album_page: Option<crate::model::AlbumPage>,
     pub browse_cache: Vec<(String, Instant, super::browse::Cached)>,
     pub collection: super::collection::Collection,
+    /// When Home last asked for new releases (ms).
+    pub releases_tried: i64,
 }
 impl State {
     pub fn new(settings: Settings) -> Self {
@@ -98,6 +100,7 @@ impl State {
             album_page: None,
             browse_cache: Vec::new(),
             collection: Default::default(),
+            releases_tried: 0,
         }
     }
     pub fn session(&self) -> Session {

@@ -106,6 +106,60 @@ export component MixTile inherits Rectangle {
     }
 }
 
+/// A "Made for you" mix on Home: its round cover, name and who else is in it.
+export component MixCard inherits Rectangle {
+    in property <CardRow> card;
+    callback clicked;
+    height: 64px;
+    border-radius: Theme.radius-l;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: tap.has-hover ? Theme.raised : Theme.surface;
+    animate background { duration: Motion.on ? 120ms : 0ms; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            // The cover comes rounded in its pixels; the circle behind is only for before it loads.
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: root.card.art.width == 0 ? Theme.raised : transparent;
+                if root.card.art.width == 0: Icon {
+                    data: Icons.sparkle;
+                    width: 18px;
+                    height: 18px;
+                    tint: Theme.faint;
+                }
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.card.art;
+                    image-fit: cover;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Label { text: root.card.title; font-size: 13.5px; font-weight: 650; }
+            Label { text: root.card.subtitle; font-size: 11.5px; color: Theme.muted; }
+        }
+        if tap.has-hover: VerticalLayout {
+            alignment: center;
+            Icon { data: Icons.play; filled: true; width: 16px; height: 16px; tint: Theme.text; }
+        }
+    }
+    tap := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 /// Covers in rows that wrap to the available width.
 export component CardGrid inherits VerticalLayout {
     in property <[CardRow]> cards;
