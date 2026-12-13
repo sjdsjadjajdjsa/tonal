@@ -127,6 +127,55 @@ impl Track {
     }
 }
 
+/// Where songs, albums and artists live on the web, for "Copy link".
+const YOUTUBE_MUSIC: &str = "https://music.youtube.com";
+
+impl Track {
+    /// A page anyone can open to hear this song, when the source has one.
+    pub fn link(&self) -> Option<String> {
+        match self.source {
+            SourceKind::YouTube if !self.source_id.is_empty() => {
+                Some(format!("{YOUTUBE_MUSIC}/watch?v={}", self.source_id))
+            }
+            // SoundCloud songs play from their page. Audius ones play from an API
+            // stream, and the page's address isn't kept.
+            SourceKind::SoundCloud => web_page(&self.play_url),
+            _ => None,
+        }
+    }
+}
+
+impl ArtistRef {
+    pub fn link(&self) -> Option<String> {
+        let id = self.id.as_deref().filter(|id| !id.is_empty())?;
+        match self.source {
+            SourceKind::YouTube if id.starts_with("UC") => {
+                Some(format!("{YOUTUBE_MUSIC}/channel/{id}"))
+            }
+            SourceKind::YouTube => Some(format!("{YOUTUBE_MUSIC}/browse/{id}")),
+            // A SoundCloud artist's id is their profile page; an Audius one is a
+            // number the website doesn't use.
+            SourceKind::SoundCloud => web_page(id),
+            _ => None,
+        }
+    }
+}
+
+impl AlbumRef {
+    pub fn link(&self) -> Option<String> {
+        let id = self.id.as_deref().filter(|id| !id.is_empty())?;
+        match self.source {
+            SourceKind::YouTube => Some(format!("{YOUTUBE_MUSIC}/browse/{id}")),
+            _ => web_page(id),
+        }
+    }
+}
+
+/// `url` when it is a plain web page.
+fn web_page(url: &str) -> Option<String> {
+    (url.starts_with("https://") || url.starts_with("http://")).then(|| url.to_owned())
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Playlist {
     pub id: i64,
@@ -230,6 +279,14 @@ pub struct Settings {
     #[serde(alias = "eq_sounds")]
     pub sounds: bool,
     pub album_colors: bool,
+    /// On the Classic look, a soft blur of the playing song's cover fills the window.
+    pub ambient: bool,
+    /// A Christmas icon all through December.
+    pub festive: bool,
+    /// The year the Christmas theme was last offered, so it's offered once a year.
+    pub christmas_offered: i32,
+    /// The last searches, newest first, offered when the search box is empty.
+    pub recent_searches: Vec<String>,
     /// mpv audio device name; empty is the system default.
     pub audio_device: String,
     pub replaygain: bool,
@@ -240,6 +297,18 @@ pub struct Settings {
     pub playlist_themes: std::collections::BTreeMap<i64, crate::scenes::Preset>,
     /// How strongly the waves flash on a drum hit: Off, Soft or Strong.
     pub beat_flash: String,
+    /// The version whose update notice was closed, and when (ms since the epoch).
+    pub update_skipped: String,
+    pub update_skipped_at: i64,
+    /// The last version that ran, so an update can show what's new once.
+    pub seen_version: String,
+    /// The "Enjoying Tonal?" card: how often it showed, when last, and whether
+    /// it's done for good.
+    pub star_card_shown: u32,
+    pub star_card_at: i64,
+    pub star_card_done: bool,
+    /// Shuffling a playlist mixes in about one suggestion for every four of its songs.
+    pub smart_shuffle: bool,
 }
 
 impl Default for Settings {
@@ -273,7 +342,7 @@ impl Default for Settings {
             eq_freqs: EQ_BANDS,
             eq_preamp: 0.0,
             headphone: None,
-            eq_preset: "Flat".into(),
+            eq_preset: "Original".into(),
             eq_saved: Vec::new(),
             eq_outputs: Default::default(),
             eq_per_output: true,
@@ -282,6 +351,10 @@ impl Default for Settings {
             offline_liked: false,
             sounds: true,
             album_colors: true,
+            ambient: true,
+            festive: true,
+            christmas_offered: 0,
+            recent_searches: Vec::new(),
             audio_device: String::new(),
             replaygain: true,
             bit_perfect: false,
@@ -289,6 +362,13 @@ impl Default for Settings {
             saved_themes: Vec::new(),
             playlist_themes: Default::default(),
             beat_flash: "Soft".into(),
+            update_skipped: String::new(),
+            update_skipped_at: 0,
+            seen_version: String::new(),
+            star_card_shown: 0,
+            star_card_at: 0,
+            star_card_done: false,
+            smart_shuffle: false,
         }
     }
 }
@@ -351,5 +431,80 @@ pub mod paths {
             assert_eq!(super::portable_in(&dir).as_deref(), Some(dir.as_path()));
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(source: SourceKind, source_id: &str, play_url: &str) -> Track {
+        Track {
+            source,
+            source_id: source_id.into(),
+            play_url: play_url.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn songs_link_to_their_page() {
+        assert_eq!(
+            song(SourceKind::YouTube, "dQw4w9WgXcQ", "")
+                .link()
+                .as_deref(),
+            Some("https://music.youtube.com/watch?v=dQw4w9WgXcQ")
+        );
+        let page = "https://soundcloud.com/daftpunk/one-more-time";
+        assert_eq!(
+            song(SourceKind::SoundCloud, "123", page).link().as_deref(),
+            Some(page)
+        );
+        let stream = "https://api.audius.co/v1/tracks/abc/stream?app_name=tonal";
+        assert_eq!(song(SourceKind::Audius, "abc", stream).link(), None);
+        assert_eq!(
+            song(SourceKind::Local, "/music/a.flac", "/music/a.flac").link(),
+            None
+        );
+        assert_eq!(song(SourceKind::YouTube, "", "").link(), None);
+    }
+
+    #[test]
+    fn artists_and_albums_link_when_the_source_knows_them() {
+        let artist = |source, id: Option<&str>| ArtistRef {
+            source,
+            name: "Daft Punk".into(),
+            id: id.map(Into::into),
+        };
+        assert_eq!(
+            artist(SourceKind::YouTube, Some("UCabc")).link().as_deref(),
+            Some("https://music.youtube.com/channel/UCabc")
+        );
+        assert_eq!(
+            artist(
+                SourceKind::SoundCloud,
+                Some("https://soundcloud.com/daftpunk")
+            )
+            .link()
+            .as_deref(),
+            Some("https://soundcloud.com/daftpunk")
+        );
+        assert_eq!(artist(SourceKind::Audius, Some("x1y2")).link(), None);
+        assert_eq!(artist(SourceKind::YouTube, None).link(), None);
+        assert_eq!(artist(SourceKind::Local, None).link(), None);
+        let album = |source, id: Option<&str>| AlbumRef {
+            source,
+            title: "Discovery".into(),
+            id: id.map(Into::into),
+            ..Default::default()
+        };
+        assert_eq!(
+            album(SourceKind::YouTube, Some("MPREb_x"))
+                .link()
+                .as_deref(),
+            Some("https://music.youtube.com/browse/MPREb_x")
+        );
+        assert_eq!(album(SourceKind::YouTube, None).link(), None);
+        assert_eq!(album(SourceKind::Local, None).link(), None);
     }
 }

@@ -29,10 +29,11 @@ export component SettingsView inherits Rectangle {
             alignment: start;
             padding-right: 12px;
             padding-bottom: 32px;
-            for field in root.fields: VerticalLayout {
+            for field[i] in root.fields: VerticalLayout {
                 if field.header != "": Label {
                     text: field.header;
-                    height: 48px;
+                    // The first group sits right under the page title.
+                    height: i == 0 ? 22px : 48px;
                     vertical-alignment: bottom;
                     font-size: 14px;
                     font-weight: 600;

@@ -12,10 +12,22 @@ fn share_codes_round_trip_and_reject_junk() {
 }
 
 #[test]
+fn share_codes_keep_palette_numbers_from_before_christmas() {
+    // Album was 18 and your own colours 19 before Christmas joined after them.
+    assert_eq!(palette_code(ALBUM), 18);
+    assert_eq!(palette_code(CUSTOM), 19);
+    assert_eq!(palette_code("Christmas"), 20);
+    assert_eq!(palette_from_code(18, "tonal2"), Some(ALBUM));
+    assert_eq!(palette_from_code(19, "tonal2"), Some(CUSTOM));
+    assert_eq!(palette_from_code(19, "tonal1"), None);
+    assert_eq!(palette_from_code(20, "tonal2"), Some("Christmas"));
+}
+
+#[test]
 fn album_palette_follows_the_cover() {
     let look = Preset {
         palette: ALBUM.into(),
-        scene: Scene::Bloom,
+        scene: Scene::Liquid,
         ..Preset::default()
     };
     let red = Preset {
@@ -86,6 +98,20 @@ fn frame_cost() {
         "upscale        {:>6.2} ms",
         start.elapsed().as_secs_f64() * 1000.0 / 30.0
     );
+}
+
+#[test]
+fn every_scene_paints_a_thumbnail() {
+    // Thumbnails and crossfades go through the small canvas, not the full-size path.
+    for &scene in Scene::ALL {
+        let look = Preset {
+            scene,
+            palette: "Boreal".into(),
+            ..Preset::default()
+        };
+        let px = super::render::thumbnail(&look, 96, 60, 3.0, 6.0);
+        assert_eq!(px.width(), 96, "{}", scene.label());
+    }
 }
 
 #[test]

@@ -13,8 +13,10 @@ component NavItem inherits Rectangle {
     in property <string> detail;
     in property <bool> active;
     in property <bool> compact;
+    /// Short windows: a little shorter, so playlists keep room.
+    in property <bool> dense;
     callback clicked;
-    height: 36px;
+    height: root.dense ? 32px : 36px;
     border-radius: Theme.radius-m;
     background: root.active ? Theme.raised : touch.has-hover ? Theme.surface : transparent;
     animate background { duration: 120ms; }
@@ -62,11 +64,17 @@ export component Sidebar inherits Rectangle {
     callback navigate(string);
     callback playlist(int);
     callback create;
+    /// A rounded card floating over the background, rather than a full-height strip.
+    in property <bool> floating;
+    /// A short window: items sit closer together.
+    in property <bool> dense;
     width: root.compact ? 68px : 232px;
     background: Theme.sidebar;
+    border-radius: root.floating ? 16px : 0px;
+    clip: root.floating;
     VerticalLayout {
         padding: 14px;
-        padding-top: max(18px, root.top-inset + 6px);
+        padding-top: max(18px, root.top-inset + (root.floating ? -4px : 6px));
         spacing: 2px;
         HorizontalLayout {
             height: 40px;
@@ -104,36 +112,39 @@ export component Sidebar inherits Rectangle {
             height: 36px;
             IconButton { icon: Icons.back; size: 30px; icon-size: 16px; clicked => { root.nav(-1); } }
         }
-        NavItem { compact: root.compact; icon: Icons.home; text: "Home"; active: root.page == "Home"; clicked => { root.navigate("Home"); } }
-        NavItem { compact: root.compact; icon: Icons.search; text: "Search"; active: root.page == "Search"; clicked => { root.navigate("Search"); } }
-        Rectangle { height: 10px; }
+        NavItem { compact: root.compact; dense: root.dense; icon: Icons.home; text: "Home"; active: root.page == "Home"; clicked => { root.navigate("Home"); } }
+        NavItem { compact: root.compact; dense: root.dense; icon: Icons.search; text: "Search"; active: root.page == "Search"; clicked => { root.navigate("Search"); } }
+        Rectangle { height: root.dense ? 4px : 10px; }
         // The middle scrolls, so a short window never pushes the player bar out of view.
         middle := ScrollView {
             vertical-stretch: 1;
             min-height: 0px;
             VerticalLayout {
-                width: middle.visible-width;
+                // Room for the scroll bar when there is one, so it never sits on items.
+                // Held at the left: an element given a width is otherwise centred.
+                x: 0;
+                width: middle.visible-width - (middle.content-height > middle.visible-height ? 12px : 0px);
                 spacing: 2px;
                 if !root.compact: HorizontalLayout {
                     padding-left: 12px;
                     height: 26px;
                     Label { text: "Library"; font-size: 11.5px; font-weight: 600; color: Theme.faint; }
                 }
-                NavItem { compact: root.compact; icon: Icons.heart; text: "Liked songs"; active: root.page == "Liked songs"; clicked => { root.navigate("Liked songs"); } }
-                NavItem { compact: root.compact; icon: Icons.folder; text: "Local files"; active: root.page == "Local files"; clicked => { root.navigate("Local files"); } }
-                NavItem { compact: root.compact; icon: Icons.download; text: "Downloads"; active: root.page == "Downloads"; clicked => { root.navigate("Downloads"); } }
-                Rectangle { height: 10px; }
+                NavItem { compact: root.compact; dense: root.dense; icon: Icons.heart; text: "Liked songs"; active: root.page == "Liked songs"; clicked => { root.navigate("Liked songs"); } }
+                NavItem { compact: root.compact; dense: root.dense; icon: Icons.folder; text: "Local files"; active: root.page == "Local files"; clicked => { root.navigate("Local files"); } }
+                NavItem { compact: root.compact; dense: root.dense; icon: Icons.download; text: "Downloads"; active: root.page == "Downloads"; clicked => { root.navigate("Downloads"); } }
+                Rectangle { height: root.dense ? 4px : 10px; }
                 if !root.compact: HorizontalLayout {
                     padding-left: 12px;
-                    height: 26px;
+                    height: root.dense ? 22px : 26px;
                     Label { text: "Mixes"; font-size: 11.5px; font-weight: 600; color: Theme.faint; }
                 }
-                NavItem { compact: root.compact; icon: Icons.repeat; text: "On repeat"; active: root.page == "On repeat"; clicked => { root.navigate("On repeat"); } }
-                NavItem { compact: root.compact; icon: Icons.sparkle; text: "Rediscover"; active: root.page == "Rediscover"; clicked => { root.navigate("Rediscover"); } }
-                NavItem { compact: root.compact; icon: Icons.list-plus; text: "Recently added"; active: root.page == "Recently added"; clicked => { root.navigate("Recently added"); } }
-                Rectangle { height: 10px; }
+                NavItem { compact: root.compact; dense: root.dense; icon: Icons.repeat; text: "On repeat"; active: root.page == "On repeat"; clicked => { root.navigate("On repeat"); } }
+                NavItem { compact: root.compact; dense: root.dense; icon: Icons.sparkle; text: "Rediscover"; active: root.page == "Rediscover"; clicked => { root.navigate("Rediscover"); } }
+                NavItem { compact: root.compact; dense: root.dense; icon: Icons.list-plus; text: "Recently added"; active: root.page == "Recently added"; clicked => { root.navigate("Recently added"); } }
+                Rectangle { height: root.dense ? 4px : 10px; }
                 if !root.compact: HorizontalLayout {
-                    height: 30px;
+                    height: root.dense ? 26px : 30px;
                     padding-left: 12px;
                     Label { text: "Playlists"; font-size: 11.5px; font-weight: 600; color: Theme.faint; }
                     IconButton {
@@ -146,6 +157,7 @@ export component Sidebar inherits Rectangle {
                 if !root.compact: VerticalLayout {
                     spacing: 2px;
                     for list in root.playlists: NavItem {
+                        dense: root.dense;
                         text: list.name;
                         detail: list.count;
                         active: root.page == "Playlist" && root.active-playlist == list.id;
@@ -154,8 +166,8 @@ export component Sidebar inherits Rectangle {
                 }
             }
         }
-        Rectangle { height: 6px; }
-        NavItem { compact: root.compact; icon: Icons.palette; text: "Themes"; active: root.page == "Themes"; clicked => { root.navigate("Themes"); } }
-        NavItem { compact: root.compact; icon: Icons.settings; text: "Settings"; active: root.page == "Settings"; clicked => { root.navigate("Settings"); } }
+        Rectangle { height: root.dense ? 2px : 6px; }
+        NavItem { compact: root.compact; dense: root.dense; icon: Icons.palette; text: "Themes"; active: root.page == "Themes"; clicked => { root.navigate("Themes"); } }
+        NavItem { compact: root.compact; dense: root.dense; icon: Icons.settings; text: "Settings"; active: root.page == "Settings"; clicked => { root.navigate("Settings"); } }
     }
 }

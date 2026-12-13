@@ -2,24 +2,43 @@ import { Theme, Icons, Label, Icon, IconButton, Scrubber, Motion, Ease } from "t
 import { Artwork, LinkText, ArtistChooser } from "track-list.slint";
 import { Waves } from "visualizer.slint";
 
+/// Round while paused, a soft square while playing. The icons trade places with a
+/// spring, and the button squishes a little under the pointer.
 component PlayButton inherits Rectangle {
     in property <bool> paused: true;
     in property <length> size: 40px;
     callback clicked;
+    private property <bool> moving: Motion.on;
+    private property <length> face: root.size * (touch.pressed && root.moving ? 0.88 : touch.has-hover && root.moving ? 1.06 : 1);
+    animate face { duration: root.moving ? 380ms : 0ms; easing: Ease.spring; }
+    // 0.5 is a circle; the radius follows the face size without lagging behind it.
+    private property <float> round: root.paused ? 0.5 : 0.32;
+    animate round { duration: root.moving ? 420ms : 0ms; easing: Ease.spring; }
     width: root.size;
     height: root.size;
-    border-radius: root.size / 2;
-    background: touch.pressed ? Theme.text.darker(0.2) : touch.has-hover ? #ffffff : Theme.text;
-    drop-shadow-blur: touch.has-hover ? 14px : 0px;
-    drop-shadow-color: #ffffff22;
-    animate drop-shadow-blur { duration: 150ms; }
-    Icon {
-        data: root.paused ? Icons.play : Icons.pause;
-        filled: true;
-        width: root.size * (touch.pressed && Motion.on ? 0.34 : 0.42);
-        height: self.width;
-        animate width { duration: Motion.on ? 240ms : 0ms; easing: Ease.spring; }
-        tint: Theme.on-accent;
+    Rectangle {
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: root.face;
+        height: root.face;
+        border-radius: self.width * root.round;
+        background: touch.pressed ? Theme.text.darker(0.2) : touch.has-hover ? #ffffff : Theme.text;
+        drop-shadow-blur: touch.has-hover ? 16px : 0px;
+        drop-shadow-color: #ffffff26;
+        animate drop-shadow-blur { duration: 180ms; }
+        for icon[i] in [Icons.play, Icons.pause]: Icon {
+            private property <bool> on: (i == 0) == root.paused;
+            data: icon;
+            filled: true;
+            width: root.face * (self.on ? 0.42 : 0.12);
+            height: self.width;
+            x: (parent.width - self.width) / 2 + (i == 0 ? root.face * 0.02 : 0px);
+            y: (parent.height - self.height) / 2;
+            opacity: self.on ? 1 : 0;
+            animate width { duration: root.moving ? 360ms : 0ms; easing: Ease.spring; }
+            animate opacity { duration: root.moving ? 160ms : 0ms; }
+            tint: Theme.on-accent;
+        }
     }
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -94,8 +113,17 @@ export component PlayerBar inherits Rectangle {
     }
     callback seek(float);
     callback volume-change(float);
+    /// A pill floating above the bottom edge, rather than a full-width bar.
+    in property <bool> floating;
+    /// Room at the top for the window's own buttons, in the mini player.
+    in property <length> top-inset;
     background: Theme.bar;
-    min-height: root.mini ? 150px : 96px;
+    border-radius: root.floating && !root.mini ? 22px : 0px;
+    clip: root.floating && !root.mini;
+    drop-shadow-blur: root.floating && !root.mini ? 24px : 0px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000059;
+    min-height: root.mini ? 150px + root.top-inset : 88px;
 
     quality-measure := Label {
         visible: false;
@@ -103,18 +131,19 @@ export component PlayerBar inherits Rectangle {
         font-size: 10.5px;
         font-weight: 500;
     }
-    preferred-height: root.mini ? 170px : 96px;
+    preferred-height: root.mini ? 170px + root.top-inset : root.floating ? 88px : 96px;
 
     Rectangle {
         y: 0;
         height: 1px;
         background: Theme.border;
-        visible: !root.mini;
+        visible: !root.mini && !root.floating;
     }
 
+    // Kept clear of the pill's rounded ends: the renderer clips to square boxes.
     if root.waves: Waves {
-        x: 0;
-        width: root.width;
+        x: root.floating && !root.mini ? 22px : 0px;
+        width: root.width - self.x * 2;
         y: root.height - self.height;
         height: root.wave-height;
         back: root.wave-back;
@@ -205,10 +234,11 @@ export component PlayerBar inherits Rectangle {
             HorizontalLayout {
                 spacing: 10px;
                 Label { text: root.elapsed; width: 40px; horizontal-alignment: right; font-size: 11px; color: Theme.muted; }
-                Scrubber { value: root.position; maximum: root.duration; changed(v) => { root.seek(v); } }
+                Scrubber { value: root.position; maximum: root.duration; wavy: true; playing: !root.paused; changed(v) => { root.seek(v); } }
                 total-box := Rectangle {
                     width: 40px;
-                    total-text := Label { text: root.total; font-size: 11px; color: Theme.muted; }
+                    // Until a song's length is known, "0:00" rather than a gap.
+                    total-text := Label { text: root.total != "" ? root.total : "0:00"; font-size: 11px; color: Theme.muted; }
                     // Hangs past the column so the scrubber stays centred under the play
                     // button, and only shows when it clears the buttons on the right.
                     if root.show-quality
@@ -263,7 +293,7 @@ export component PlayerBar inherits Rectangle {
             }
             VerticalLayout {
                 alignment: center;
-                Scrubber { width: 84px; live: true; enabled: !root.fixed-volume; value: root.fixed-volume ? 100 : root.volume; maximum: 100; changed(v) => { root.volume-change(v); } }
+                Scrubber { width: 84px; live: true; stretchy: true; enabled: !root.fixed-volume; value: root.fixed-volume ? 100 : root.volume; maximum: 100; changed(v) => { root.volume-change(v); } }
             }
             Rectangle { width: 6px; }
             VerticalLayout { alignment: center; IconButton { icon: Icons.mini; icon-size: 17px; clicked => { root.command("mini"); } } }
@@ -272,6 +302,9 @@ export component PlayerBar inherits Rectangle {
 
     if root.mini: VerticalLayout {
         padding: 14px;
+        // Under the window's own buttons (macOS): the bar's background reaches the top
+        // edge, so the mini window is one even shade.
+        padding-top: 14px + root.top-inset;
         spacing: 10px;
         HorizontalLayout {
             spacing: 12px;
@@ -279,8 +312,8 @@ export component PlayerBar inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 spacing: 3px;
-                Label { text: root.title; font-size: 13.5px; font-weight: 600; }
-                Label { text: root.artist; font-size: 11.5px; color: Theme.muted; }
+                Label { text: root.has-track ? root.title : "Nothing playing"; font-size: 13.5px; font-weight: 600; overflow: elide; }
+                Label { text: root.has-track ? root.artist : "Pick a song to start"; font-size: 11.5px; color: Theme.muted; overflow: elide; }
             }
             VerticalLayout { alignment: start; IconButton { icon: Icons.expand; size: 28px; icon-size: 15px; clicked => { root.command("mini"); } } }
         }
@@ -293,7 +326,7 @@ export component PlayerBar inherits Rectangle {
             VerticalLayout { alignment: center; IconButton { icon: Icons.next; filled: true; tint: Theme.text; size: 30px; icon-size: 15px; clicked => { root.command("next"); } } }
             VerticalLayout { alignment: center; IconButton { icon: root.repeat == "One" ? Icons.repeat-one : Icons.repeat; active: root.repeat != "Off"; size: 30px; icon-size: 15px; clicked => { root.command("repeat"); } } }
         }
-        Scrubber { value: root.position; maximum: root.duration; bar: 3px; changed(v) => { root.seek(v); } }
+        Scrubber { value: root.position; maximum: root.duration; bar: 3px; wavy: true; playing: !root.paused; changed(v) => { root.seek(v); } }
     }
 
     private property <length> sleep-right;

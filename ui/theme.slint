@@ -15,7 +15,7 @@ export global Theme {
     in-out property <color> border: #ffffff14;
     in-out property <color> text: #f3f3f5;
     in-out property <color> muted: #a2a2a8;
-    in-out property <color> faint: #6e6e74;
+    in-out property <color> faint: #85858c;
     in-out property <color> on-accent: #111113;
     in-out property <color> popup: #1c1c1f;
     in-out property <length> radius-s: 6px;
@@ -26,6 +26,14 @@ export global Theme {
 /// How the interface moves. Off keeps every change instant.
 export global Motion {
     in-out property <bool> on: true;
+    /// How far flowing things (the seek bar's wave) have moved. The waves' frame
+    /// loop moves it while it runs (`driven`), so they share frames; otherwise the
+    /// seek bar moves it on a timer of its own.
+    in-out property <length> flow;
+    in-out property <bool> driven;
+    /// The window is covered or minimized, so nothing needs to move.
+    in-out property <bool> covered;
+    in-out property <bool> minimized;
 }
 
 /// The curves things move along.
@@ -207,13 +215,21 @@ export component Button inherits Rectangle {
     in property <bool> primary;
     in property <bool> danger;
     callback clicked;
+    private property <length> squish: touch.pressed && Motion.on ? 3px : 0px;
+    animate squish { duration: Motion.on ? 300ms : 0ms; easing: Ease.spring; }
     height: 34px;
     width: content.preferred-width;
-    border-radius: 17px;
-    background: root.primary ? (touch.has-hover ? Theme.accent.brighter(0.12) : Theme.accent)
-        : root.danger ? (touch.has-hover ? #e5484d : #c6383d)
-        : touch.has-hover ? Theme.hover : Theme.surface;
-    animate background { duration: 120ms; }
+    face := Rectangle {
+        x: root.squish;
+        y: root.squish / 2;
+        width: root.width - root.squish * 2;
+        height: root.height - root.squish;
+        border-radius: self.height / 2;
+        background: root.primary ? (touch.has-hover ? Theme.accent.brighter(0.12) : Theme.accent)
+            : root.danger ? (touch.has-hover ? #e5484d : #c6383d)
+            : touch.has-hover ? Theme.hover : Theme.surface;
+        animate background { duration: 120ms; }
+    }
     content := HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
@@ -241,42 +257,147 @@ export component Button inherits Rectangle {
     }
 }
 
+/// A slider for time or volume.
+/// `wavy` draws the played part as a wave that flows while `playing` and flattens
+/// when paused or grabbed. `stretchy` lets you pull past either end like a rubber
+/// band, and springs back when you let go.
 export component Scrubber inherits Rectangle {
     in property <float> value;
     in property <float> maximum: 1;
     in property <bool> live;
     in property <length> bar: 4px;
     in property <bool> enabled: true;
+    in property <bool> wavy;
+    in property <bool> playing;
+    in property <bool> stretchy;
     callback changed(float);
     private property <float> drag;
     private property <float> shown: touch.pressed ? root.drag : root.value;
     private property <float> ratio: root.maximum > 0 ? clamp(root.shown / root.maximum, 0, 1) : 0;
     private property <bool> engaged: touch.has-hover || touch.pressed;
+    private property <bool> moving: Motion.on;
+
+    // Rubber band: how far past an end the pointer pulls the track, eased so it
+    // gives less the further it goes.
+    private property <length> over;
+    animate over {
+        duration: touch.pressed || !root.moving ? 0ms : 560ms;
+        easing: Ease.spring;
+    }
+    private property <length> track-x: min(0px, root.over);
+    private property <length> track-w: root.width + abs(root.over);
+    // The bar swells while you hold it and thins as it stretches.
+    private property <length> thick: (touch.pressed && root.stretchy ? root.bar * 2
+        : root.engaged ? root.bar + 2px : root.bar) * max(0.55, 1 - abs(root.over) / 70px);
+    animate thick { duration: root.moving ? 320ms : 0ms; easing: Ease.spring; }
+
+    // The wave: its height, and how far it has flowed along.
+    private property <length> wave: 26px;
+    private property <length> half: root.wave / 2;
+    private property <length> amp: root.wavy && root.playing && root.moving && !touch.pressed ? 2.6px : 0px;
+    animate amp { duration: root.moving ? 520ms : 0ms; easing: ease-in-out; }
+    private property <length> phase: mod(Motion.flow, root.wave);
+    Timer {
+        interval: 33ms;
+        running: !Motion.driven && !Motion.covered && !Motion.minimized
+            && root.wavy && root.playing && root.moving && root.amp > 0px;
+        triggered => { Motion.flow = mod(Motion.flow + 0.9px, 260px); }
+    }
+
+    private property <length> played: root.track-w * root.ratio + root.track-x;
+    private property <length> mid: root.height / 2;
+    private property <color> fill: root.engaged ? Theme.accent : Theme.text;
+    private property <bool> waving: root.amp > 0.05px;
+
     height: 16px;
     opacity: root.enabled ? 1 : 0.35;
+
+    // What's left to play. Under the wave it starts just inside the played end,
+    // so the two join without a seam and the flat line never shows through the wave.
     Rectangle {
-        y: (root.height - root.bar) / 2;
-        height: root.bar;
-        border-radius: root.bar / 2;
+        x: root.waving ? max(root.track-x, root.played - root.thick) : root.track-x;
+        y: root.mid - root.thick / 2;
+        width: max(0px, root.track-x + root.track-w - self.x);
+        height: root.thick;
+        border-radius: root.thick / 2;
         background: Theme.border;
     }
-    Rectangle {
-        x: 0;
-        y: (root.height - root.bar) / 2;
-        width: root.width * root.ratio;
-        height: root.bar;
-        border-radius: root.bar / 2;
-        background: root.engaged ? Theme.accent : Theme.text;
+    // What's played: a plain bar, or a wave while the song moves.
+    if !root.waving: Rectangle {
+        x: root.track-x;
+        y: root.mid - root.thick / 2;
+        width: max(0px, root.played - root.track-x);
+        height: root.thick;
+        border-radius: root.thick / 2;
+        background: root.fill;
     }
-    if root.engaged: Rectangle {
-        x: root.width * root.ratio - 6px;
-        y: (root.height - 12px) / 2;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
+    // The wave settles to flat over its first half wave and its last, so both ends
+    // are round and it meets the rest of the bar exactly at the playhead.
+    if root.waving && root.played - root.track-x > root.thick: Rectangle {
+        x: root.track-x;
+        y: root.mid - root.thick / 2;
+        width: root.thick;
+        height: root.thick;
+        border-radius: root.thick / 2;
+        background: root.fill;
+    }
+    if root.waving && root.played - root.track-x > root.thick * 2: Rectangle {
+        x: root.played - root.thick;
+        y: root.mid - root.thick / 2;
+        width: root.thick;
+        height: root.thick;
+        border-radius: root.thick / 2;
+        background: root.fill;
+    }
+    if root.waving: Rectangle {
+        x: root.track-x + root.thick / 2;
+        width: max(0px, root.played - root.thick / 2 - self.x);
+        height: root.height;
+        clip: true;
+        // One hump per piece, alternating up and down. Slint fits a stroked path
+        // inside its box, so each piece is a stroke wider than its hump to land
+        // exactly where the next one starts.
+        // Only the humps up to the playhead; the rest would be clipped anyway.
+        for i in ceil(max(0px, root.played - root.track-x) / root.half) + 3: Path {
+            // This hump's middle, measured from the start of the bar.
+            private property <length> middle: (i - 2) * root.half + root.phase + root.half / 2;
+            private property <length> lift: root.amp * (mod(i, 2) == 0 ? -2 : 2)
+                * clamp((root.played - root.track-x - self.middle) * 2 / root.half - 1, 0, 1)
+                * clamp(self.middle * 2 / root.half - 1, 0, 1);
+            x: (i - 2) * root.half + root.phase - root.thick;
+            y: -root.thick / 2;
+            width: root.half + root.thick;
+            height: root.height + root.thick;
+            viewbox-x: 0;
+            viewbox-y: 0;
+            viewbox-width: root.half / 1px;
+            viewbox-height: root.height / 1px;
+            stroke: root.fill;
+            stroke-width: root.thick;
+            // Round ends overlap the next hump, so no seam shows where they meet.
+            stroke-line-cap: round;
+            fill: transparent;
+            MoveTo { x: 0; y: root.mid / 1px; }
+            QuadraticTo {
+                control-x: root.half / 2px;
+                control-y: (root.mid + parent.lift) / 1px;
+                x: root.half / 1px;
+                y: root.mid / 1px;
+            }
+        }
+    }
+    // The knob springs in on hover and swells while held.
+    private property <length> knob: !root.enabled ? 0px : touch.pressed ? 16px : root.engaged ? 12px : 0px;
+    animate knob { duration: root.moving ? 340ms : 0ms; easing: Ease.spring; }
+    if root.knob > 0.5px: Rectangle {
+        x: root.played - self.width / 2;
+        y: root.mid - self.height / 2;
+        width: root.knob;
+        height: root.knob;
+        border-radius: self.width / 2;
         background: Theme.text;
-        drop-shadow-blur: 4px;
-        drop-shadow-color: #0008;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: #0009;
     }
     touch := TouchArea {
         enabled: root.enabled;
@@ -287,12 +408,20 @@ export component Scrubber inherits Rectangle {
                 if root.live { root.changed(root.drag); }
             }
             if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                root.over = 0px;
                 root.changed(root.drag);
+            }
+            if event.kind == PointerEventKind.cancel {
+                root.over = 0px;
             }
         }
         moved => {
             if self.pressed {
                 root.drag = clamp(self.mouse-x / max(1px, self.width), 0, 1) * root.maximum;
+                if root.stretchy {
+                    let past = self.mouse-x < 0px ? self.mouse-x : self.mouse-x > self.width ? self.mouse-x - self.width : 0px;
+                    root.over = past / (1 + abs(past) / 28px);
+                }
                 if root.live { root.changed(root.drag); }
             }
         }
@@ -307,18 +436,20 @@ export component Switch inherits Rectangle {
     height: 22px;
     border-radius: 11px;
     opacity: root.enabled ? 1 : 0.4;
-    background: root.checked ? Theme.accent : Theme.raised;
+    // Off is a light track of its own, visible on any theme.
+    background: root.checked ? Theme.accent : Theme.text.with-alpha(0.18);
     animate background { duration: 150ms; }
+    // The knob stretches while held, then springs across.
     Rectangle {
         x: root.checked ? root.width - self.width - 3px : 3px;
         y: 3px;
-        width: 16px;
+        width: tap.pressed && Motion.on ? 21px : 16px;
         height: 16px;
         border-radius: 8px;
         background: root.checked ? Theme.on-accent : Theme.muted;
-        animate x { duration: 150ms; easing: ease-out; }
+        animate x, width { duration: Motion.on ? 340ms : 0ms; easing: Ease.spring; }
     }
-    TouchArea {
+    tap := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? pointer : default;
         clicked => {
@@ -336,13 +467,39 @@ export component Segmented inherits Rectangle {
     border-radius: self.height / 2;
     background: Theme.surface;
     min-width: row.preferred-width;
+    // The chosen option's place, kept by the options themselves, so the pill
+    // can slide there.
+    private property <length> pill-x;
+    private property <length> pill-w;
+    private property <bool> placed;
+    if root.placed && root.selected >= 0 && root.selected < root.options.length: Rectangle {
+        x: root.pill-x;
+        y: 4px;
+        width: root.pill-w;
+        height: root.height - 8px;
+        border-radius: self.height / 2;
+        background: Theme.hover;
+        animate x, width { duration: Motion.on ? 380ms : 0ms; easing: Ease.spring; }
+    }
     row := HorizontalLayout {
         padding: 4px;
         spacing: 2px;
         for option[index] in root.options: Rectangle {
+            private property <bool> chosen: index == root.selected;
+            function place() {
+                if self.chosen && self.width > 0px {
+                    root.pill-x = self.x + row.x;
+                    root.pill-w = self.width;
+                    root.placed = true;
+                }
+            }
+            init => { self.place(); }
+            changed chosen => { self.place(); }
+            changed x => { self.place(); }
+            changed width => { self.place(); }
             border-radius: self.height / 2;
             min-width: label.preferred-width + 28px;
-            background: index == root.selected ? Theme.hover : tap.has-hover ? Theme.raised : transparent;
+            background: !self.chosen && tap.has-hover ? Theme.raised : transparent;
             animate background { duration: 120ms; }
             label := Label {
                 text: option;
@@ -490,7 +647,12 @@ export component TextField inherits Rectangle {
                     if !self.has-focus { root.committed(self.text); }
                 }
             }
+            // Laid over the input exactly, so it starts where typing starts.
             if root.text == "": Label {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                vertical-alignment: center;
                 text: root.placeholder;
                 color: Theme.faint;
                 font-size: 13.5px;

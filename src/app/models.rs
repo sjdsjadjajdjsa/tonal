@@ -231,13 +231,17 @@ fn update_row() -> (String, String, String) {
 pub fn settings(s: &Settings) -> Vec<SettingRow> {
     let (outputs, output) = outputs(&s.audio_device);
     let (update_label, update_button, update_hint) = update_row();
+    let notes_hint = format!(
+        "What changed in Tonal {}.",
+        crate::integrations::update::VERSION
+    );
     let dirs = s
         .music_dirs
         .iter()
         .map(|p| p.to_string_lossy())
         .collect::<Vec<_>>()
         .join(";");
-    let sections: [(&str, Vec<Field>); 7] = [
+    let sections: [(&str, Vec<Field>); 8] = [
         (
             "Playback",
             vec![
@@ -410,6 +414,22 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
                     false,
                 ),
                 (
+                    "ambient",
+                    "Album backdrop",
+                    s.ambient.to_string(),
+                    "On the Classic look, a soft blur of the cover fills the window.",
+                    "toggle",
+                    false,
+                ),
+                (
+                    "festive",
+                    "Holiday icon",
+                    s.festive.to_string(),
+                    "A Christmas icon all through December.",
+                    "toggle",
+                    false,
+                ),
+                (
                     "motion",
                     "Animations",
                     s.motion.to_string(),
@@ -525,6 +545,51 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
                 false,
             )],
         ),
+        (
+            "About",
+            vec![
+                (
+                    "about:github",
+                    "Source code",
+                    "Star on GitHub".into(),
+                    "Tonal is free and open source. A star helps other people find it.",
+                    "action",
+                    false,
+                ),
+                (
+                    "about:follow",
+                    "Made by sjdsjadjajdjsa",
+                    "Follow".into(),
+                    "More projects on GitHub.",
+                    "action",
+                    false,
+                ),
+                (
+                    "about:site",
+                    "Website",
+                    "Open".into(),
+                    "tonalplayer.com",
+                    "action",
+                    false,
+                ),
+                (
+                    "about:notes",
+                    "What's new",
+                    "Release notes".into(),
+                    &notes_hint,
+                    "action",
+                    false,
+                ),
+                (
+                    "about:credits",
+                    "Built with",
+                    "Licenses".into(),
+                    "mpv, yt-dlp, Slint, LRCLIB, Inter and more.",
+                    "action",
+                    false,
+                ),
+            ],
+        ),
     ];
     let mut rows = Vec::new();
     for (header, fields) in sections {
@@ -555,6 +620,16 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
         }
     }
     rows
+}
+
+/// A list of strings for the window.
+pub fn strings(values: Vec<String>) -> ModelRc<slint::SharedString> {
+    ModelRc::new(VecModel::from(
+        values
+            .into_iter()
+            .map(slint::SharedString::from)
+            .collect::<Vec<_>>(),
+    ))
 }
 
 #[cfg(test)]

@@ -2,6 +2,38 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.12.0 - 2026-12-13
+
+### Added
+- **A new look.** The sidebar, panels and player float as rounded cards, and the player is a pill. Home opens with a greeting.
+- **A now playing panel beside the page on wide windows:** the cover, the lyrics around the current line and what's up next. The full now playing view covers the window with the song's cover blurred behind karaoke-style lyrics.
+- **Album backdrop:** on the Classic look, a soft blur of the playing song's cover fills the window and fades between songs.
+- **Smart autoplay:**
+  - It builds on the last few songs instead of only the current one.
+  - It leaves out recent repeats, duplicates, junk uploads (sped up, slowed, nightcore, karaoke) and songs you skipped or turned down, and it spaces artists out.
+  - It favours artists you like and learns from your skips.
+  - The queue marks its picks and can refresh them.
+  - "Start radio" uses the same choosing.
+- **Made for you** mixes and **New from your artists** on Home.
+- **Smart shuffle for playlists:** mixes in a few fitting songs.
+- **Better search:** suggestions as you type, recent searches, and a Top results row with the artist and their albums.
+- **Illustrated themes:** Christmas eve, Misty pines, Golden hour, Low tide and City rain are drawn sharp at full size, with snow, fireflies, sand, glints on the water or rain moving over them.
+- **In December:** a Christmas icon (window and Dock) and a one-time offer of the Christmas eve theme.
+- **Notices:** an update notice you can act on (Install, What's new), a "What's new" note after updating, and Settings → About.
+- **Native menus** on macOS and Windows, and a keyboard shortcuts sheet (press `?`).
+- **Right-click menus everywhere:**
+  - On songs, including the queue: go to the artist or album, copy a link, or show the file in Finder.
+  - On album and artist cards: open, play, start a radio, or copy a link.
+- **Equalizer presets named for how they sound:** Original, Bass boost, Clear vocals, Sparkle, Warm, Party, Late night and Lo-fi.
+- **Animation:** the seek bar flows as a wave while a song plays, the play button morphs between a circle and a rounded square, and the volume stretches like a rubber band.
+
+### Changed
+- Themes have no film grain by default.
+- Switching themes fades smoothly at full sharpness.
+- The weakest scenes are retired. Saved themes and share codes that used them still work and show the nearest kept scene.
+- On the Mac, moving backgrounds and animations use far less CPU (about 13% down to about 5% with the seek bar flowing).
+- Rounded panels, buttons and chips have clean edges, and short windows keep room for the song list.
+
 ## 0.11.7 - 2026-11-15
 
 ### Changed

@@ -1,18 +1,22 @@
 import { ScrollView } from "scroll.slint";
 import { Theme, Icons, Label, Icon, IconButton, Button, Motion, Ease } from "theme.slint";
-import { TrackList, TrackRow, LinkText, ArtistChooser } from "track-list.slint";
+import { TrackList, TrackRow, TrackMenu, CardMenu, LinkText, ArtistChooser, Menus, MenuItem, MenuDivider } from "track-list.slint";
 import { PlaylistRow } from "sidebar.slint";
 
 export struct CardRow {
     title: string,
     subtitle: string,
     art: image,
+    /// An artist: a round picture, in a row that may also hold albums.
+    round: bool,
 }
 
 component Card inherits Rectangle {
     in property <CardRow> card;
     in property <bool> round;
     callback clicked;
+    /// Right-click, at the pointer in window coordinates.
+    callback menu(length, length);
     border-radius: Theme.radius-l;
     background: tap.has-hover ? Theme.surface : transparent;
     animate background { duration: 120ms; }
@@ -56,6 +60,11 @@ component Card inherits Rectangle {
     tap := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
     }
 }
 
@@ -66,9 +75,14 @@ export component MixTile inherits Rectangle {
     in property <string> icon;
     in property <color> tint;
     callback clicked;
-    height: 68px;
-    border-radius: Theme.radius-l;
-    background: @linear-gradient(120deg, root.tint.with-alpha(tap.has-hover ? 0.42 : 0.3) 0%, root.tint.with-alpha(tap.has-hover ? 0.14 : 0.07) 100%);
+    // Equal shares of the row, whatever the text.
+    horizontal-stretch: 1;
+    min-width: 0px;
+    preferred-width: 0px;
+    height: 76px;
+    border-radius: 16px;
+    // A solid tint: the software renderer rounds solid fills, but draws gradients square.
+    background: root.tint.with-alpha(tap.has-hover ? 0.3 : 0.18);
     animate background { duration: Motion.on ? 160ms : 0ms; }
     HorizontalLayout {
         padding-left: 14px;
@@ -93,8 +107,63 @@ export component MixTile inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: 2px;
-            Label { text: root.title; font-size: 14px; font-weight: 650; }
-            Label { text: root.subtitle; font-size: 11.5px; color: Theme.muted; }
+            Label { text: root.title; font-size: 14px; font-weight: 650; overflow: elide; }
+            Label { text: root.subtitle; font-size: 11.5px; color: Theme.muted; overflow: elide; }
+        }
+    }
+    tap := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+/// A "Made for you" mix on Home: its round cover, name and who else is in it.
+export component MixCard inherits Rectangle {
+    in property <CardRow> card;
+    callback clicked;
+    // Equal shares of the row, whatever the names, so the columns below line up.
+    min-width: 0px;
+    preferred-width: 0px;
+    height: 64px;
+    border-radius: Theme.radius-l;
+    background: tap.has-hover ? Theme.hover : Theme.raised;
+    animate background { duration: Motion.on ? 120ms : 0ms; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            // The cover comes rounded in its pixels; the circle behind is only for before it loads.
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: root.card.art.width == 0 ? Theme.raised : transparent;
+                if root.card.art.width == 0: Icon {
+                    data: Icons.sparkle;
+                    width: 18px;
+                    height: 18px;
+                    tint: Theme.faint;
+                }
+                Image {
+                    width: 100%;
+                    height: 100%;
+                    source: root.card.art;
+                    image-fit: cover;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Label { text: root.card.title; font-size: 13.5px; font-weight: 650; overflow: elide; }
+            Label { text: root.card.subtitle; font-size: 11.5px; color: Theme.muted; overflow: elide; }
+        }
+        if tap.has-hover: VerticalLayout {
+            alignment: center;
+            Icon { data: Icons.play; filled: true; width: 16px; height: 16px; tint: Theme.text; }
         }
     }
     tap := TouchArea {
@@ -111,29 +180,89 @@ export component CardGrid inherits VerticalLayout {
     /// Shows at most this many rows; 0 shows them all.
     in property <int> max-rows;
     in property <length> min-card: 172px;
+    /// Which cards these are, for their menu (src/app/menus.rs): "search-top", "album"...
+    in property <string> kind;
     callback open(int);
-    private property <int> columns: max(2, floor((root.width + 4px) / root.min-card));
-    private property <length> card-width: (root.width - (root.columns - 1) * 4px) / root.columns;
+    // Cards pad their picture by 10px for the hover; the rows reach 10px past each side
+    // so the pictures line up with the heading and the page's other edges.
+    private property <length> span: root.width + 20px;
+    private property <int> columns: max(2, floor((root.span + 4px) / root.min-card));
+    private property <length> card-width: (root.span - (root.columns - 1) * 4px) / root.columns;
     private property <int> rows: root.max-rows > 0 ? min(root.max-rows, ceil(root.cards.length / root.columns)) : ceil(root.cards.length / root.columns);
+    private property <int> menu-index;
+    private property <CardMenu> menu-info;
+    private property <length> menu-x;
+    private property <length> menu-y;
+    /// Added up from what the menu shows, as the popup is placed before it is laid out.
+    private property <length> menu-height: 8px + 3 * 34px + (root.menu-info.link ? 34px + 9px : 0px);
     spacing: 4px;
+
+    function show-menu(index: int, x: length, y: length) {
+        root.menu-index = index;
+        root.menu-info = Menus.card-opened(root.kind, index);
+        root.menu-x = x - root.absolute-position.x;
+        root.menu-y = y - root.absolute-position.y;
+        menu.show();
+    }
+
+    private property <int> debug-serial: Menus.debug-serial;
+    changed debug-serial => {
+        if Menus.debug-list == root.kind && root.kind != "" && Menus.debug-index < root.cards.length {
+            root.show-menu(
+                Menus.debug-index,
+                Menus.debug-x >= 0 ? Menus.debug-x : root.absolute-position.x + mod(Menus.debug-index, root.columns) * (root.card-width + 4px) + root.card-width / 2,
+                Menus.debug-y >= 0 ? Menus.debug-y : root.absolute-position.y + (root.heading != "" ? 44px : 0px) + floor(Menus.debug-index / root.columns) * (root.card-width + 38px) + root.card-width / 2);
+        }
+    }
+
     if root.cards.length > 0 && root.heading != "": Label {
         text: root.heading;
         height: 40px;
         font-size: 16px;
         font-weight: 650;
     }
-    for r in root.rows: HorizontalLayout {
-        spacing: 4px;
-        alignment: start;
-        for c in root.columns: Rectangle {
-            width: root.card-width;
-            height: root.card-width + 34px;
-            if r * root.columns + c < root.cards.length: Card {
-                width: parent.width;
-                height: parent.height;
-                card: root.cards[r * root.columns + c];
-                round: root.round;
-                clicked => { root.open(r * root.columns + c); }
+    Rectangle {
+        height: rows-box.preferred-height;
+        rows-box := VerticalLayout {
+            x: -10px;
+            width: root.span;
+            spacing: 4px;
+            for r in root.rows: HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                for c in root.columns: Rectangle {
+                    width: root.card-width;
+                    height: root.card-width + 34px;
+                    if r * root.columns + c < root.cards.length: Card {
+                        width: parent.width;
+                        height: parent.height;
+                        card: root.cards[r * root.columns + c];
+                        round: root.round || root.cards[r * root.columns + c].round;
+                        clicked => { root.open(r * root.columns + c); }
+                        menu(x, y) => { root.show-menu(r * root.columns + c, x, y); }
+                    }
+                }
+            }
+        }
+    }
+
+    menu := PopupWindow {
+        x: Menus.place-x(root.absolute-position.x + root.menu-x, 200px) - root.absolute-position.x;
+        y: Menus.place-y(root.absolute-position.y + root.menu-y, root.menu-height) - root.absolute-position.y;
+        width: 200px;
+        Rectangle {
+            background: Theme.popup;
+            border-radius: Theme.radius-l;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000090;
+            VerticalLayout {
+                padding: 4px;
+                MenuItem { icon: root.menu-info.artist ? Icons.artist : Icons.album; text: "Open"; clicked => { Menus.card-action(root.kind, root.menu-index, "open"); } }
+                MenuItem { icon: Icons.play; text: "Play"; clicked => { Menus.card-action(root.kind, root.menu-index, "play"); } }
+                MenuItem { icon: Icons.radio; text: "Start radio"; clicked => { Menus.card-action(root.kind, root.menu-index, "radio"); } }
+                if root.menu-info.link: MenuDivider { }
+                if root.menu-info.link: MenuItem { icon: Icons.link; text: "Copy link"; clicked => { Menus.card-action(root.kind, root.menu-index, "copy"); } }
             }
         }
     }
@@ -148,10 +277,12 @@ component Header inherits HorizontalLayout {
     in property <[string]> links;
     in property <bool> loading;
     callback link(int);
+    /// The artwork's side; smaller on short windows so the tracks below get room.
+    in property <length> size: 168px;
     spacing: 24px;
-    height: 168px;
+    height: root.size;
     Rectangle {
-        width: 168px;
+        width: root.size;
         border-radius: root.round ? self.width / 2 : Theme.radius-l;
         background: Theme.raised;
         clip: true;
@@ -251,15 +382,17 @@ export component ArtistView inherits Rectangle {
     callback action(string);
     callback play(int);
     callback like(int);
-    callback open-menu(int);
+    callback open-menu(int) -> TrackMenu;
     callback menu-action(string);
     callback add-playlist(int);
     callback artist(int, int);
     callback album(int);
     callback open-card(string, int);
     scroller := ScrollView {
+        // A gutter for the scroll bar, so it never lies on the cards.
         VerticalLayout {
-            width: scroller.visible-width;
+            x: 0;
+            width: scroller.visible-width - 16px;
             padding-bottom: 24px;
             spacing: 22px;
             Header {
@@ -286,16 +419,16 @@ export component ArtistView inherits Rectangle {
                     wide: root.wide;
                     play(i) => { root.play(i); }
                     like(i) => { root.like(i); }
-                    open-menu(i) => { root.open-menu(i); }
+                    open-menu(i) => { return root.open-menu(i); }
                     menu-action(a) => { root.menu-action(a); }
                     add-playlist(id) => { root.add-playlist(id); }
                     artist(i, w) => { root.artist(i, w); }
                     album(i) => { root.album(i); }
                 }
             }
-            CardGrid { heading: "Albums"; cards: root.albums; open(i) => { root.open-card("album", i); } }
-            CardGrid { heading: "Singles and EPs"; cards: root.singles; open(i) => { root.open-card("single", i); } }
-            CardGrid { heading: "Fans also like"; cards: root.similar; round: true; open(i) => { root.open-card("artist", i); } }
+            CardGrid { heading: "Albums"; kind: "album"; cards: root.albums; open(i) => { root.open-card("album", i); } }
+            CardGrid { heading: "Singles and EPs"; kind: "single"; cards: root.singles; open(i) => { root.open-card("single", i); } }
+            CardGrid { heading: "Fans also like"; kind: "artist"; cards: root.similar; round: true; open(i) => { root.open-card("artist", i); } }
             if !root.loading && root.tracks.length == 0 && root.albums.length == 0 && root.singles.length == 0: Label {
                 text: "No songs found";
                 height: 40px;
@@ -311,10 +444,12 @@ export component AlbumGrid inherits Rectangle {
     in property <string> empty-text;
     callback open(int);
     scroller := ScrollView {
+        // A gutter for the scroll bar, so it never lies on the cards.
         VerticalLayout {
-            width: scroller.visible-width;
+            x: 0;
+            width: scroller.visible-width - 16px;
             padding-bottom: 24px;
-            CardGrid { cards: root.cards; open(i) => { root.open(i); } }
+            CardGrid { kind: "local-album"; cards: root.cards; open(i) => { root.open(i); } }
         }
     }
     if root.cards.length == 0: VerticalLayout {
@@ -334,12 +469,14 @@ export component StatsView inherits Rectangle {
     in property <[CardRow]> albums;
     callback open(string, int);
     scroller := ScrollView {
+        // A gutter for the scroll bar, so it never lies on the cards.
         VerticalLayout {
-            width: scroller.visible-width;
+            x: 0;
+            width: scroller.visible-width - 16px;
             padding-bottom: 24px;
             spacing: 22px;
-            CardGrid { heading: "Artists"; cards: root.artists; round: true; open(i) => { root.open("top-artist", i); } }
-            CardGrid { heading: "Albums"; cards: root.albums; open(i) => { root.open("top-album", i); } }
+            CardGrid { heading: "Artists"; kind: "top-artist"; cards: root.artists; round: true; open(i) => { root.open("top-artist", i); } }
+            CardGrid { heading: "Albums"; kind: "top-album"; cards: root.albums; open(i) => { root.open("top-album", i); } }
         }
     }
     if root.artists.length == 0 && root.albums.length == 0: VerticalLayout {
@@ -369,12 +506,14 @@ export component AlbumView inherits VerticalLayout {
     callback open-artist(int);
     callback play(int);
     callback like(int);
-    callback open-menu(int);
+    callback open-menu(int) -> TrackMenu;
     callback menu-action(string);
     callback add-playlist(int);
     callback artist(int, int);
-    spacing: 22px;
+    in property <bool> compact;
+    spacing: root.compact ? 14px : 22px;
     Header {
+        size: root.compact ? 104px : 168px;
         art: root.cover;
         kind: root.kind;
         title: root.title;
@@ -399,7 +538,7 @@ export component AlbumView inherits VerticalLayout {
         empty-text: root.loading ? "" : "No songs";
         play(i) => { root.play(i); }
         like(i) => { root.like(i); }
-        open-menu(i) => { root.open-menu(i); }
+        open-menu(i) => { return root.open-menu(i); }
         menu-action(a) => { root.menu-action(a); }
         add-playlist(id) => { root.add-playlist(id); }
         artist(i, w) => { root.artist(i, w); }

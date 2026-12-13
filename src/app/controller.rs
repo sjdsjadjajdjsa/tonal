@@ -134,7 +134,7 @@ impl Controller {
         if let Some(tracks) = self.result(tracks) {
             if page == "Home" {
                 self.ui(|w| w.set_home_tab(0));
-                self.load_recent_albums();
+                self.load_home_rows();
             }
             self.display(tracks, page.into());
             if page == "Local files" && self.state.lock().collection.local_albums {
@@ -167,6 +167,21 @@ impl Controller {
             }
             "playlist-theme" => self.theme_pin_playlist(),
             "shuffle-play" => self.shuffle_play(),
+            "smart-shuffle" => {
+                let settings = {
+                    let mut s = self.state.lock();
+                    s.settings.smart_shuffle = !s.settings.smart_shuffle;
+                    s.settings.clone()
+                };
+                self.result(self.library.save_settings(&settings));
+                let on = settings.smart_shuffle;
+                self.ui(move |w| w.set_smart_shuffle(on));
+                self.status(if on {
+                    "Smart shuffle on: shuffling a playlist mixes in suggestions"
+                } else {
+                    "Smart shuffle off"
+                });
+            }
             "queue" | "lyrics" | "eq" => {
                 let panel = command.to_owned();
                 self.ui(move |w| {
@@ -189,7 +204,7 @@ impl Controller {
                 if let Some(t) = self.result(self.library.recent(100)) {
                     self.display(t, "Home".into());
                 }
-                self.load_recent_albums();
+                self.load_home_rows();
             }
             "most-played" => {
                 if let Some(t) = self.result(self.library.most_played(100)) {
@@ -220,6 +235,8 @@ impl Controller {
             "save-settings" => self.save_settings(),
             "update-ytdlp" => self.update_ytdlp(),
             "update" => self.update_tonal(),
+            "autoplay-refresh" => self.refresh_autoplay(),
+            c if c.starts_with("about:") => self.about(&c[6..]),
             "rescan" => self.rescan(),
             "spotify-login" => self.spotify_login(),
             "lastfm-login" => self.lastfm_login(),

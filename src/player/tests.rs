@@ -1231,6 +1231,49 @@ fn added_songs_play_after_the_current_one_in_the_order_added() {
 }
 
 #[test]
+fn mix_in_slots_put_one_after_every_few_songs() {
+    use super::queue::mix_in_slots;
+    // The song playing now counts towards the first four.
+    assert_eq!(mix_in_slots(11, 1, 4, 5), [3, 8, 13]);
+    assert_eq!(mix_in_slots(12, 0, 4, 5), [4, 9, 14]);
+    // More room than songs to mix in.
+    assert_eq!(mix_in_slots(40, 1, 4, 2), [3, 8]);
+    assert!(mix_in_slots(2, 1, 4, 3).is_empty());
+    assert!(mix_in_slots(10, 0, 0, 3).is_empty());
+    // However much has played, a pick never comes first.
+    assert_eq!(mix_in_slots(5, 9, 4, 1), [1]);
+}
+
+#[test]
+fn songs_mixed_in_follow_every_fourth_song_after_the_queued_ones() {
+    let mut queue = Queue::default();
+    let list = (0..10)
+        .map(|i| track(&format!("p{i}"), "unused"))
+        .collect::<Vec<_>>();
+    queue.replace(list, 0);
+    queue.insert(vec![track("q", "unused")], Place::Queue);
+    let picks = (0..4)
+        .map(|i| track(&format!("s{i}"), "unused"))
+        .collect::<Vec<_>>();
+    queue.insert(picks, Place::Among(4));
+    let ids = |q: &Queue| {
+        q.tracks()
+            .into_iter()
+            .map(|t| t.source_id)
+            .collect::<Vec<_>>()
+    };
+    let mixed = [
+        "p0", "q", "p1", "p2", "p3", "s0", "p4", "p5", "p6", "p7", "s1", "p8", "p9",
+    ];
+    assert_eq!(ids(&queue), mixed);
+    assert_eq!(queue.current, Some(0));
+    // Shuffling again and back keeps each pick after the song it followed.
+    queue.set_shuffle(true);
+    queue.set_shuffle(false);
+    assert_eq!(ids(&queue), mixed);
+}
+
+#[test]
 fn queue_restores_order_and_preserves_duplicate_identity() {
     let mut queue = Queue::default();
     let tracks = (0..12)

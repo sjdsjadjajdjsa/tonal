@@ -18,14 +18,41 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const PRESETS: [(&str, [f64; 6]); 6] = [
-    ("Flat", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
-    ("Bass", [10.0, 7.0, 2.0, -1.0, 0.0, 0.0]),
-    ("Vocal", [-5.0, -3.0, 2.0, 6.0, 5.0, -1.0]),
-    ("Bright", [-2.0, -1.0, 0.0, 2.0, 7.0, 10.0]),
+/// Named for what they sound like, not for frequencies, so anyone can try them.
+pub const PRESETS: [(&str, [f64; 6]); 8] = [
+    ("Original", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]),
+    ("Bass boost", [10.0, 7.0, 2.0, -1.0, 0.0, 0.0]),
+    ("Clear vocals", [-5.0, -3.0, 2.0, 6.0, 5.0, -1.0]),
+    ("Sparkle", [-2.0, -1.0, 0.0, 2.0, 7.0, 10.0]),
     ("Warm", [6.0, 4.0, 2.0, 0.0, -3.0, -6.0]),
+    ("Party", [8.0, 5.0, -2.0, -1.0, 4.0, 7.0]),
     ("Late night", [4.0, 2.0, 0.0, -2.0, -5.0, -8.0]),
+    ("Lo-fi", [3.0, 4.0, 1.0, -3.0, -7.0, -11.0]),
 ];
+
+/// The presets' names before 0.12, and what they're called now.
+const RENAMED: [(&str, &str); 4] = [
+    ("Flat", "Original"),
+    ("Bass", "Bass boost"),
+    ("Vocal", "Clear vocals"),
+    ("Bright", "Sparkle"),
+];
+
+/// Moves equalizers saved under the old preset names to the new ones.
+pub(super) fn rename_presets(settings: &mut Settings) -> bool {
+    let mut changed = false;
+    let mut rename = |name: &mut String| {
+        if let Some((_, new)) = RENAMED.iter().find(|(old, _)| old == name) {
+            *name = (*new).into();
+            changed = true;
+        }
+    };
+    rename(&mut settings.eq_preset);
+    for preset in settings.eq_outputs.values_mut() {
+        rename(&mut preset.name);
+    }
+    changed
+}
 const MAX: f64 = 12.0;
 /// Space between the graph's edges and its 20 Hz and 20 kHz ends; the panel uses it too.
 const INSET: f32 = 10.0;
@@ -111,6 +138,7 @@ pub(super) fn headroom(gains: &[f64; 6]) -> f64 {
 
 /// A named preset plays its current curve, so a saved one picks up retuned presets.
 pub(super) fn follow_preset(settings: &mut Settings) {
+    rename_presets(settings);
     if let Some(p) = preset(settings, &settings.eq_preset) {
         settings.eq_gains = p.gains;
         settings.eq_freqs = p.freqs;
@@ -340,11 +368,11 @@ impl Controller {
         self.eq_changed(Ease::Bounce);
     }
 
-    /// Number keys: 1 to 6 are the built-in presets, 7 to 9 your first three.
+    /// Number keys: 1 to 8 are the built-in presets, 9 your first own one.
     pub(super) fn eq_key(&self, key: usize) {
         let name = match key {
-            1..=6 => PRESETS[key - 1].0.to_owned(),
-            7..=9 => match self.state.lock().settings.eq_saved.get(key - 7) {
+            1..=8 => PRESETS[key - 1].0.to_owned(),
+            9 => match self.state.lock().settings.eq_saved.first() {
                 Some(p) => p.name.clone(),
                 None => return,
             },
@@ -497,7 +525,7 @@ impl Controller {
             s.settings.eq_freqs[band] = clamp_freq(&s.settings.eq_freqs, band, EQ_BANDS[band]);
             s.settings.eq_preamp = headroom(&s.settings.eq_gains);
             let flat = s.settings.eq_gains == [0.0; 6] && s.settings.eq_freqs == EQ_BANDS;
-            s.settings.eq_preset = if flat { "Flat" } else { "Custom" }.into();
+            s.settings.eq_preset = if flat { "Original" } else { "Custom" }.into();
         }
         self.eq_changed(Ease::Glide);
     }

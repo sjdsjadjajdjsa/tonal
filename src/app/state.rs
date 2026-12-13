@@ -17,7 +17,8 @@ pub struct State {
     pub duration: f64,
     pub paused: bool,
     pub playlist: Option<i64>,
-    pub selected: Option<usize>,
+    /// The song whose menu is open: its list ("tracks" or "queue") and row.
+    pub selected: Option<(&'static str, usize)>,
     pub generation: u64,
     pub lyrics: Option<Lyrics>,
     pub lyric_index: Option<usize>,
@@ -28,6 +29,19 @@ pub struct State {
     pub restore_position: Option<f64>,
     pub muted_from: Option<f64>,
     pub toast: u64,
+    pub notices: super::notices::Notices,
+    /// Songs autoplay added, so the queue can mark them and removing one turns it down.
+    pub autoplay_ids: std::collections::HashSet<String>,
+    /// Songs skipped this session, which autoplay doesn't build on.
+    pub skipped_now: std::collections::HashSet<String>,
+    /// The song that last played to its end, so moving on from it isn't a skip.
+    pub finished: Option<String>,
+    /// The artists and albums the last search found, in its "Top results" row.
+    pub found: Vec<super::browse::Nav>,
+    /// The cover behind the album backdrop, so songs from one album keep it.
+    pub ambient_url: Option<String>,
+    /// The release page for the notes dialog's "View on GitHub".
+    pub notes_page: String,
     pub warned_youtube_runtime: bool,
     /// When each song last got a YouTube retry. A retry that plays leaves the
     /// song on YouTube, so a later failure may try YouTube again, but not in a
@@ -43,6 +57,8 @@ pub struct State {
     pub album_page: Option<crate::model::AlbumPage>,
     pub browse_cache: Vec<(String, Instant, super::browse::Cached)>,
     pub collection: super::collection::Collection,
+    /// When Home last asked for new releases (ms).
+    pub releases_tried: i64,
 }
 impl State {
     pub fn new(settings: Settings) -> Self {
@@ -68,6 +84,13 @@ impl State {
             restore_position: None,
             muted_from: None,
             toast: 0,
+            notices: Default::default(),
+            notes_page: String::new(),
+            ambient_url: None,
+            found: Vec::new(),
+            autoplay_ids: Default::default(),
+            skipped_now: Default::default(),
+            finished: None,
             warned_youtube_runtime: false,
             youtube_retried: Default::default(),
             swapped: Default::default(),
@@ -78,6 +101,7 @@ impl State {
             album_page: None,
             browse_cache: Vec::new(),
             collection: Default::default(),
+            releases_tried: 0,
         }
     }
     pub fn session(&self) -> Session {

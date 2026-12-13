@@ -184,6 +184,36 @@ fn demo_library(app: Controller, file: String) {
 }
 
 pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
+    // The player bar as if a song were halfway through, without playing anything.
+    if std::env::var("TONAL_DEBUG_PLAYING").is_ok() {
+        window.set_now_id("debug:playing".into());
+        window.set_now_title("Test song".into());
+        window.set_now_artist("Test artist".into());
+        window.set_duration(200.0);
+        window.set_position(80.0);
+        window.set_paused(false);
+        // A picture to stand in for the song's cover: its backdrop and artwork.
+        if let Ok(art) = std::env::var("TONAL_DEBUG_ART") {
+            let weak = window.as_weak();
+            tokio::spawn(async move {
+                let backdrop = crate::artwork::ambient(&art).await;
+                let cover = crate::artwork::load(&art, 128).await.ok();
+                let _ = weak.upgrade_in_event_loop(move |w| {
+                    if let Some(b) = backdrop {
+                        w.set_ambient(slint::Image::from_rgb8(b));
+                    }
+                    if let Some(c) = cover {
+                        w.set_now_art(slint::Image::from_rgba8(c.clone()));
+                        w.set_now_panel_art(slint::Image::from_rgba8(c.clone()));
+                        w.set_now_big_art(slint::Image::from_rgba8(c));
+                    }
+                    w.set_now_artists(slint::ModelRc::new(slint::VecModel::from(vec![
+                        slint::SharedString::from("Test artist"),
+                    ])));
+                });
+            });
+        }
+    }
     if let Ok(file) = std::env::var("TONAL_DEBUG_DEMO") {
         demo_library(app.clone(), file);
     }
@@ -243,13 +273,26 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
     if std::env::var_os("TONAL_DEBUG_RESCAN").is_some() {
         app.command("rescan");
     }
+    // "1240x780": the window at that size, for checking layouts.
+    if let Some((w, h)) = std::env::var("TONAL_DEBUG_SIZE")
+        .ok()
+        .and_then(|v| {
+            v.split_once('x')
+                .map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>()))
+        })
+        .and_then(|(w, h)| Some((w.ok()?, h.ok()?)))
+    {
+        window.window().set_size(slint::LogicalSize::new(w, h));
+    }
     if let Ok(view) = std::env::var("TONAL_DEBUG_VIEW") {
         match view.as_str() {
             "home" => app.load_page("Home"),
+            "search" => app.go(super::browse::Nav::Page("Search".into())),
             "mini" | "queue" | "lyrics" | "eq" => app.command(&view),
             "settings" => app.load_page("Settings"),
             "themes" => app.load_page("Themes"),
             "nowplaying" => open_now_playing(window.as_weak(), 40),
+            "shortcuts" => window.set_shortcuts_open(true),
             "stats" | "stats-all" => {
                 let period = (view == "stats-all") as i32;
                 app.ui(move |w| {
@@ -296,6 +339,38 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
         slint::Timer::single_shot(std::time::Duration::from_secs(5), move || {
             if let Some((kind, index)) = spec.split_once(':') {
                 c.open_card(kind, index.parse().unwrap_or(0));
+            }
+        });
+    }
+    // Opens a right-click menu once the page has loaded: "track:0", "queue:0" or
+    // "card:search-top:0", with "@x,y" after it to open at that point in the window.
+    // TONAL_DEBUG_MENU_SECS sets how long to wait.
+    if let Ok(spec) = std::env::var("TONAL_DEBUG_MENU") {
+        let (target, at) = spec.split_once('@').unwrap_or((spec.as_str(), ""));
+        let (x, y) = at
+            .split_once(',')
+            .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)))
+            .unwrap_or((-1.0, -1.0));
+        let (list, index) = target.rsplit_once(':').unwrap_or((target, "0"));
+        let list = match list {
+            "track" => "tracks",
+            _ => list.strip_prefix("card:").unwrap_or(list),
+        }
+        .to_string();
+        let index = index.parse().unwrap_or(0);
+        let secs = std::env::var("TONAL_DEBUG_MENU_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(6);
+        let weak = window.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_secs(secs), move || {
+            if let Some(w) = weak.upgrade() {
+                let menus = w.global::<crate::Menus>();
+                menus.set_debug_list(list.into());
+                menus.set_debug_index(index);
+                menus.set_debug_x(x);
+                menus.set_debug_y(y);
+                menus.set_debug_serial(menus.get_debug_serial() + 1);
             }
         });
     }

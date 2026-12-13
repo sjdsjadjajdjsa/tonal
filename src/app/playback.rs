@@ -6,6 +6,60 @@ use crate::{
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 impl Controller {
+    /// The cover for the now playing panel, a size between the bar's and the full view's.
+    fn load_panel_art(&self, url: Option<String>, id: String) {
+        self.ui(|w| w.set_now_panel_art(slint::Image::default()));
+        let Some(url) = url else { return };
+        let this = self.clone();
+        tokio::spawn(async move {
+            // Rounded in the pixels, as the software renderer can't clip to round corners.
+            let Ok(pixels) = crate::artwork::load_large(&url, 520, 12.0 / 264.0).await else {
+                return;
+            };
+            let check = this.state.clone();
+            this.ui(move |w| {
+                if check.lock().current.as_ref().is_some_and(|t| t.id == id) {
+                    w.set_now_panel_art(slint::Image::from_rgba8(pixels));
+                }
+            });
+        });
+    }
+
+    /// The album backdrop for the song with `id`; the last one stays until this is
+    /// ready, so changing songs fades from one cover to the next. A song with the
+    /// same cover keeps the backdrop as it is.
+    pub(super) fn load_ambient(&self, url: Option<String>, id: String) {
+        {
+            let mut s = self.state.lock();
+            if !s.settings.ambient || s.ambient_url == url {
+                return;
+            }
+            s.ambient_url = url.clone();
+        }
+        let Some(url) = url else {
+            return self.ui(|w| w.set_ambient(slint::Image::default()));
+        };
+        let this = self.clone();
+        tokio::spawn(async move {
+            let pixels = crate::artwork::ambient(&url).await;
+            let check = this.state.clone();
+            this.ui(move |w| {
+                let mut s = check.lock();
+                if !s.current.as_ref().is_some_and(|t| t.id == id) {
+                    return;
+                }
+                match pixels {
+                    Some(pixels) => w.set_ambient(slint::Image::from_rgb8(pixels)),
+                    // No backdrop rather than the last song's.
+                    None => {
+                        s.ambient_url = None;
+                        w.set_ambient(slint::Image::default());
+                    }
+                }
+            });
+        });
+    }
+
     pub fn playable(&self, tracks: &mut [Track]) {
         for t in tracks {
             if let Some(path) = self.library.download_path(&t.id).filter(|p| p.is_file()) {
@@ -30,32 +84,43 @@ impl Controller {
         let len = self.state.lock().display.len();
         if len > 0 {
             self.player.set_shuffle(true);
-            self.play(rand::random_range(0..len));
+            self.start(rand::random_range(0..len), true);
         }
     }
     pub fn play(&self, index: usize) {
-        let (mut tracks, playlist) = {
+        let shuffled = self.state.lock().settings.shuffle;
+        self.start(index, shuffled);
+    }
+    /// Plays the page's songs from `index`; a playlist played shuffled gets smart
+    /// shuffle's suggestions when it is on.
+    fn start(&self, index: usize, shuffled: bool) {
+        let (mut tracks, playlist, smart) = {
             let mut s = self.state.lock();
             s.restore_position = None;
-            (s.display.clone(), s.playlist)
+            (s.display.clone(), s.playlist, s.settings.smart_shuffle)
         };
         self.playable(&mut tracks);
         if index < tracks.len() {
+            let mix = (shuffled && smart && playlist.is_some()).then(|| tracks.clone());
             self.player.play_tracks(tracks, index);
             self.theme_playing_from(playlist);
+            if let Some(tracks) = mix {
+                self.smart_shuffle(tracks);
+            }
         }
     }
+    /// "Start radio": songs like `track` after the queue, chosen the way autoplay
+    /// chooses (no junk uploads, recent repeats or songs you turned down).
     pub(super) fn radio(&self, track: Track) {
         let this = self.clone();
         tokio::spawn(async move {
-            if let Some(mut tracks) = this.result(crate::sources::radio(&track, 20).await) {
-                {
-                    let s = this.state.lock();
-                    tracks.retain(|t| !s.queue.iter().any(|q| q.id == t.id));
-                }
-                this.playable(&mut tracks);
-                this.player.enqueue(tracks, crate::player::Place::End);
-            }
+            let Some(mix) = this.result(crate::sources::radio(&track, 30).await) else {
+                return;
+            };
+            let queue = this.state.lock().queue.clone();
+            let mut tracks = super::autoplay::pick_like(&this.library, mix, &queue, &track);
+            this.playable(&mut tracks);
+            this.player.enqueue(tracks, crate::player::Place::End);
         });
     }
     /// Tells Discord what plays now, or clears it while paused, stopped or turned off.
@@ -103,17 +168,31 @@ impl Controller {
                 current,
             } => {
                 self.remote(&mut tracks);
-                {
+                let auto: Vec<bool> = {
                     let mut s = self.state.lock();
                     s.queue = tracks.clone();
                     s.queue_keys = keys;
                     s.index = current;
-                }
+                    // Forget autoplay songs that have left the queue.
+                    let queued: std::collections::HashSet<&str> =
+                        tracks.iter().map(|t| t.id.as_str()).collect();
+                    s.autoplay_ids.retain(|id| queued.contains(id.as_str()));
+                    tracks
+                        .iter()
+                        .map(|t| s.autoplay_ids.contains(&t.id))
+                        .collect()
+                };
+                let upcoming = auto.iter().skip(current.map_or(0, |i| i + 1)).any(|a| *a);
                 let library = self.library.clone();
                 let queue = tracks.clone();
                 self.ui(move |w| {
-                    models::update(w.get_queue(), models::rows(&library, &queue));
+                    let mut rows = models::rows(&library, &queue);
+                    for (row, auto) in rows.iter_mut().zip(auto) {
+                        row.auto = auto;
+                    }
+                    models::update(w.get_queue(), rows);
                     w.set_queue_current(current.map(|i| i as i32).unwrap_or(-1));
+                    w.set_queue_has_auto(upcoming);
                 });
                 self.artwork(tracks, true);
             }
@@ -125,6 +204,16 @@ impl Controller {
                         self.check_youtube_runtime();
                     }
                 }
+                let (previous, listened, finished) = {
+                    let mut s = self.state.lock();
+                    let previous = s.current.clone();
+                    let finished = s
+                        .finished
+                        .take()
+                        .is_some_and(|id| previous.as_ref().is_some_and(|p| p.id == id));
+                    (previous, s.played, finished)
+                };
+                self.note_skip(previous, listened, finished, track.as_ref());
                 let initial_position = {
                     let mut s = self.state.lock();
                     s.current = track.clone();
@@ -168,9 +257,15 @@ impl Controller {
                     w.set_now_album(has_album);
                     w.set_now_liked(liked);
                     w.set_now_art(slint::Image::default());
+                    if !has_track {
+                        w.set_ambient(slint::Image::default());
+                    }
                     w.set_lyric_index(-1);
                     models::update(w.get_lyrics(), models::lyrics(None, None));
                 });
+                if track.is_none() {
+                    self.state.lock().ambient_url = None;
+                }
                 if let Some(t) = track {
                     self.result(self.library.record_play(&t));
                     self.result(self.library.upsert_tracks(std::slice::from_ref(&t)));
@@ -189,6 +284,8 @@ impl Controller {
                             });
                         }
                     });
+                    self.load_ambient(t.artwork_url.clone(), t.id.clone());
+                    self.load_panel_art(t.artwork_url.clone(), t.id.clone());
                     let this = self.clone();
                     let playing = t.clone();
                     tokio::spawn(async move {
@@ -330,20 +427,13 @@ impl Controller {
                 w.set_buffering(buffering);
             }),
             PlayerEvent::NearQueueEnd => {
-                let seed = {
-                    let s = self.state.lock();
-                    if s.settings.autoplay {
-                        s.current.clone()
-                    } else {
-                        None
-                    }
-                };
-                if let Some(t) = seed {
-                    self.radio(t);
+                if self.state.lock().settings.autoplay {
+                    self.smart_radio();
                 }
             }
             PlayerEvent::TrackFinished(track) => {
                 log::debug!("Finished {}", track.id);
+                self.state.lock().finished = Some(track.id);
             }
             PlayerEvent::Quality(tag) => self.ui(move |w| w.set_now_quality(tag.into())),
             PlayerEvent::Devices(devices) => {

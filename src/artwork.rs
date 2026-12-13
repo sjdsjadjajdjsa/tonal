@@ -236,6 +236,86 @@ pub async fn color(url: &str) -> Option<[u8; 3]> {
     color
 }
 
+/// Width and height of the album backdrop. It's made at about window size so the
+/// window doesn't stretch a small image into visible steps.
+pub const AMBIENT_SIZE: (u32, u32) = (1600, 1000);
+/// The size the tones are worked out at, before the smooth enlarge.
+const AMBIENT_GRID: (u32, u32) = (96, 60);
+
+/// The cover as a soft, dark backdrop for the whole window: blurred far past
+/// recognition, a little richer in colour, darkened and dimmer at the edges.
+pub async fn ambient(url: &str) -> Option<SharedPixelBuffer<slint::Rgb8Pixel>> {
+    let bytes = fetch_bytes(url).await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let image = image::load_from_memory(&bytes).ok()?;
+        Some(ambient_from(&image.to_rgb8()))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+fn ambient_from(cover: &image::RgbImage) -> SharedPixelBuffer<slint::Rgb8Pixel> {
+    let (gw, gh) = AMBIENT_GRID;
+    let small = image::imageops::resize(cover, 40, 25, image::imageops::FilterType::Triangle);
+    let small = image::imageops::blur(&small, 4.0);
+    let soft = image::imageops::resize(&small, gw, gh, image::imageops::FilterType::CatmullRom);
+    let soft = image::imageops::blur(&soft, 7.0);
+    // The tones, as floats so the enlarge below stays smooth.
+    let mut grid = vec![[0f32; 3]; (gw * gh) as usize];
+    for (i, tone) in grid.iter_mut().enumerate() {
+        let (x, y) = (i as u32 % gw, i as u32 / gw);
+        let [r, g, b] = soft.get_pixel(x, y).0.map(|c| c as f32 / 255.0);
+        // Richer colour around the grey of the same brightness.
+        let grey = 0.299 * r + 0.587 * g + 0.114 * b;
+        let rich = |c: f32| (grey + (c - grey) * 1.35).clamp(0.0, 1.0);
+        // Darker towards the edges, so text stays easy to read everywhere.
+        let (dx, dy) = (x as f32 / gw as f32 - 0.5, y as f32 / gh as f32 - 0.42);
+        let edge = 1.0 - (dx * dx * 1.1 + dy * dy * 1.6).min(1.0) * 0.55;
+        let level = 0.42 * edge;
+        *tone = [r, g, b].map(|c| rich(c) * level + 0.035);
+    }
+    let (w, h) = AMBIENT_SIZE;
+    let mut out = SharedPixelBuffer::<slint::Rgb8Pixel>::new(w, h);
+    let pixels = out.make_mut_slice();
+    for y in 0..h {
+        let fy = (y as f32 + 0.5) * gh as f32 / h as f32 - 0.5;
+        let (y0, ty) = (fy.floor().max(0.0) as u32, fy - fy.floor());
+        let y1 = (y0 + 1).min(gh - 1);
+        let ty = if fy < 0.0 { 0.0 } else { ty };
+        for x in 0..w {
+            let fx = (x as f32 + 0.5) * gw as f32 / w as f32 - 0.5;
+            let (x0, tx) = (fx.floor().max(0.0) as u32, fx - fx.floor());
+            let x1 = (x0 + 1).min(gw - 1);
+            let tx = if fx < 0.0 { 0.0 } else { tx };
+            let at = |x: u32, y: u32| grid[(y * gw + x) as usize];
+            let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+            // Less than one step of noise, so the dark fades show no bands.
+            let n = dither(x, y);
+            let mix = |k: usize| {
+                let top = a[k] + (b[k] - a[k]) * tx;
+                let bottom = c[k] + (d[k] - c[k]) * tx;
+                ((top + (bottom - top) * ty) * 255.0 + n).clamp(0.0, 255.0) as u8
+            };
+            pixels[(y * w + x) as usize] = slint::Rgb8Pixel {
+                r: mix(0),
+                g: mix(1),
+                b: mix(2),
+            };
+        }
+    }
+    out
+}
+
+/// Noise in 0..1 that looks the same everywhere, from the pixel's place.
+fn dither(x: u32, y: u32) -> f32 {
+    let mut h = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2C1B_3C6D);
+    h ^= h >> 12;
+    (h & 0xFFFF) as f32 / 65536.0
+}
+
 fn hsl([r, g, b]: [u8; 3]) -> (f32, f32, f32) {
     let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
     let max = r.max(g).max(b);
@@ -317,6 +397,19 @@ pub async fn load_shaped(url: &str, size: u32, radius: f32) -> anyhow::Result<Pi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ambient_backdrop_is_dark_and_keeps_the_cover_colour() {
+        let cover = image::RgbImage::from_pixel(64, 64, image::Rgb([220, 40, 60]));
+        let out = ambient_from(&cover);
+        assert_eq!((out.width(), out.height()), AMBIENT_SIZE);
+        let middle =
+            out.as_slice()[(AMBIENT_SIZE.1 / 2 * AMBIENT_SIZE.0 + AMBIENT_SIZE.0 / 2) as usize];
+        let corner = out.as_slice()[0];
+        assert!(middle.r > middle.g && middle.r > middle.b, "keeps the red");
+        assert!(middle.r < 140, "dark enough for white text");
+        assert!(corner.r < middle.r, "darker at the edges");
+    }
 
     #[test]
     fn dominant_color_is_the_saturated_hue_softened() {

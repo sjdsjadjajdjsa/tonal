@@ -205,13 +205,105 @@ fn show_frame(w: &AppWindow, frame: render::Frame, e: &Engine) {
     let studio = w.global::<ThemeStudio>();
     studio.set_image(Image::from_rgb8(frame.image));
     if let Some(frost) = frame.frost {
-        studio.set_frost(Image::from_rgb8(frost));
+        LAST_FROST.with(|f| *f.borrow_mut() = Some(frost));
+        reshape_frost(w);
     }
     studio.set_on(true);
     let size = w.window().size();
     e.wanted.lock().size = (size.width, size.height);
     e.busy.store(false, Ordering::Release);
 }
+thread_local! {
+    /// The last frosted copy of the scene, kept to cut again when panels move.
+    static LAST_FROST: std::cell::RefCell<Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>>> =
+        const { std::cell::RefCell::new(None) };
+    /// The shape cut into it: the panels' layout it was made for, and its alpha.
+    static FROST_MASK: std::cell::RefCell<(Vec<i32>, Vec<u8>)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// Shows the frosted glass for the panels where they are now (the window calls this
+/// when they move, and each new frame does).
+pub fn reshape_frost(w: &AppWindow) {
+    let Some(frost) = LAST_FROST.with(|f| f.borrow().clone()) else {
+        return;
+    };
+    let (fw, fh) = (frost.width() as usize, frost.height() as usize);
+    let width = (w.window().size().width as f32 / w.window().scale_factor()).max(1.0);
+    let k = fw as f32 / width;
+    let gap = w.get_gap();
+    // Panels in frost pixels: x, y, width, height and corner radius.
+    let bar_y = w.get_frost_bar_y();
+    let mut panels = vec![(gap, gap, w.get_frost_sidebar_w(), bar_y - gap * 2.0, 16.0)];
+    panels.push((
+        w.get_frost_bar_x(),
+        bar_y,
+        w.get_frost_bar_w(),
+        w.get_frost_bar_h(),
+        22.0,
+    ));
+    let side = w.get_frost_side_w();
+    if side > 0.0 {
+        panels.push((width - gap - side, gap, side, bar_y - gap * 2.0, 16.0));
+    }
+    let panels: Vec<[f32; 5]> = panels
+        .into_iter()
+        .filter(|p| p.2 > 0.0 && p.3 > 0.0)
+        .map(|(x, y, pw, ph, r)| [x * k, y * k, pw * k, ph * k, r * k])
+        .collect();
+    let key: Vec<i32> = [fw as i32, fh as i32]
+        .into_iter()
+        .chain(panels.iter().flatten().map(|v| (v * 4.0) as i32))
+        .collect();
+    let mut out = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(fw as u32, fh as u32);
+    FROST_MASK.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.0 != key {
+            *m = (key, frost_mask(fw, fh, &panels));
+        }
+        for ((o, p), a) in out
+            .make_mut_slice()
+            .iter_mut()
+            .zip(frost.as_slice())
+            .zip(&m.1)
+        {
+            *o = slint::Rgba8Pixel {
+                r: p.r,
+                g: p.g,
+                b: p.b,
+                a: *a,
+            };
+        }
+    });
+    w.global::<ThemeStudio>().set_frost(Image::from_rgba8(out));
+}
+
+/// Opaque inside the rounded panels, clear outside, with a soft pixel at the edge.
+fn frost_mask(w: usize, h: usize, panels: &[[f32; 5]]) -> Vec<u8> {
+    let mut alpha = vec![0u8; w * h];
+    for &[px, py, pw, ph, r] in panels {
+        let r = r.min(pw / 2.0).min(ph / 2.0);
+        let (x0, y0) = (px.floor().max(0.0) as usize, py.floor().max(0.0) as usize);
+        let (x1, y1) = (
+            ((px + pw).ceil() as usize).min(w),
+            ((py + ph).ceil() as usize).min(h),
+        );
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+                // Distance outside the rounded rectangle; negative inside.
+                let qx = (cx - (px + pw / 2.0)).abs() - (pw / 2.0 - r);
+                let qy = (cy - (py + ph / 2.0)).abs() - (ph / 2.0 - r);
+                let out = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - r;
+                let a = (0.5 - out).clamp(0.0, 1.0);
+                let slot = &mut alpha[y * w + x];
+                *slot = (*slot).max((a * 255.0) as u8);
+            }
+        }
+    }
+    alpha
+}
+
 fn post_thumb(
     weak: &slint::Weak<AppWindow>,
     saved: bool,
@@ -242,6 +334,7 @@ fn clear(weak: &slint::Weak<AppWindow>) {
         studio.set_peek(false);
         studio.set_image(Image::default());
         studio.set_frost(Image::default());
+        LAST_FROST.with(|f| *f.borrow_mut() = None);
     });
 }
 fn run(e: Arc<Engine>, weak: slint::Weak<AppWindow>) {
@@ -560,12 +653,42 @@ fn from_hsv(h: f32, s: f32, v: f32) -> u32 {
 }
 
 /// The still of a picture look, for the editor.
+/// The picture behind a "Your own" theme as its thumbnail: cropped to the 16:10 box
+/// it shows in, with the box's rounded corners in its pixels, as the software
+/// renderer can't clip an image to rounded corners.
 fn media_thumb(name: &str) -> Image {
-    media::poster(name).map_or_else(Image::default, |p| {
-        Image::from_rgb8(slint::SharedPixelBuffer::clone_from_slice(
-            &p.px, p.w as u32, p.h as u32,
-        ))
-    })
+    const W: usize = 224;
+    const H: usize = 140;
+    /// Theme.radius-m (10px) on the 96px-wide box, at this size.
+    const R: f32 = 10.0 * W as f32 / 96.0;
+    let Some(p) = media::poster(name) else {
+        return Image::default();
+    };
+    let (pw, ph) = (p.w.max(1), p.h.max(1));
+    let scale = (W as f32 / pw as f32).max(H as f32 / ph as f32);
+    let (ox, oy) = (
+        (pw as f32 * scale - W as f32) / 2.0,
+        (ph as f32 * scale - H as f32) / 2.0,
+    );
+    let mut out = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(W as u32, H as u32);
+    for (i, px) in out.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i % W, i / W);
+        let sx = (((x as f32 + 0.5 + ox) / scale) as usize).min(pw - 1);
+        let sy = (((y as f32 + 0.5 + oy) / scale) as usize).min(ph - 1);
+        let at = (sy * pw + sx) * 3;
+        // Distance past the rounded corner, for a soft edge a pixel wide.
+        let cx = (x as f32 + 0.5 - W as f32 / 2.0).abs() - (W as f32 / 2.0 - R);
+        let cy = (y as f32 + 0.5 - H as f32 / 2.0).abs() - (H as f32 / 2.0 - R);
+        let past = cx.max(0.0).hypot(cy.max(0.0)) - R;
+        let a = (0.5 - past).clamp(0.0, 1.0);
+        *px = slint::Rgba8Pixel {
+            r: p.px[at],
+            g: p.px[at + 1],
+            b: p.px[at + 2],
+            a: (a * 255.0) as u8,
+        };
+    }
+    Image::from_rgba8(out)
 }
 /// Refreshes which card is active, keeping the pictures already in the model.
 fn mark(model: ModelRc<ThemeCard>, looks: &[Preset], current: &Preset) {
@@ -600,11 +723,12 @@ fn style_colors(style: Style, accent: Color) -> [Color; 11] {
     match style {
         Style::Clear => [
             0x2e000000, 0x3d000000, 0x24000000, 0x0bffffff, 0x13ffffff, 0x17ffffff, 0x14ffffff,
-            0xfff3f3f5, 0xffa2a2a8, 0xff6e6e74, 0xff1c1c1f,
+            0xfff3f3f5, 0xffa2a2a8, 0xff85858c, 0xff1c1c1f,
         ]
         .map(argb),
         Style::Glass => [
-            0x14ffffff, 0x18ffffff, 0x14ffffff, 0x12ffffff, 0x20ffffff, 0x26ffffff, 0x30ffffff,
+            // Fills a step brighter than the other styles: they sit on bright frosted glass.
+            0x14ffffff, 0x18ffffff, 0x14ffffff, 0x1cffffff, 0x2cffffff, 0x34ffffff, 0x30ffffff,
             0xfffafafa, 0xffc8c8d0, 0xff8e8e96, 0xf0222228,
         ]
         .map(argb),
@@ -626,7 +750,7 @@ fn style_colors(style: Style, accent: Color) -> [Color; 11] {
         }
         Style::Solid => [
             0xf00f0f12, 0xf40f0f12, 0xee0f0f12, 0x0dffffff, 0x16ffffff, 0x1affffff, 0x14ffffff,
-            0xfff3f3f5, 0xffa2a2a8, 0xff6e6e74, 0xff1c1c1f,
+            0xfff3f3f5, 0xffa2a2a8, 0xff85858c, 0xff1c1c1f,
         ]
         .map(argb),
     }
@@ -679,7 +803,11 @@ impl Controller {
             )
         };
         let studio = window.global::<ThemeStudio>();
-        let names: Vec<slint::SharedString> = Scene::ALL.iter().map(|s| s.label().into()).collect();
+        let names: Vec<slint::SharedString> = Scene::SHOWN
+            .iter()
+            .chain([&Scene::Picture])
+            .map(|s| s.label().into())
+            .collect();
         studio.set_scenes(ModelRc::new(VecModel::from(names)));
         studio.set_palettes(ModelRc::new(VecModel::from(palettes(look.custom))));
         studio.set_gallery(cards(&scenes::gallery(), &look));
@@ -717,7 +845,7 @@ impl Controller {
         st.set_name(look.name.as_str().into());
         st.set_detail(look.detail().into());
         st.set_code(look.to_code().into());
-        st.set_scene(look.scene.index() as i32);
+        st.set_scene(look.scene.shown_index() as i32);
         st.set_palette(scenes::palette_index(&look.palette) as i32);
         st.set_style(look.style.index() as i32);
         st.set_react(look.react.index() as i32);
@@ -796,7 +924,7 @@ impl Controller {
         let amount = value.parse::<f32>().unwrap_or(0.0).clamp(0.0, 1.0);
         match action {
             "scene" => {
-                let scene = Scene::at(index);
+                let scene = Scene::shown_at(index);
                 if scene == Scene::Picture && look.media.is_empty() {
                     return self.theme_pick_media();
                 }
@@ -1177,4 +1305,27 @@ impl Controller {
             None => self.status("That isn't a Tonal theme code".to_owned()),
         }
     }
+}
+
+/// Themes saved before 0.12 kept the old default grain, 0.35, which made scenes look
+/// rough; this clears exactly that value, leaving grain anyone chose themselves.
+/// True when something changed.
+pub(super) fn drop_old_grain(settings: &mut crate::model::Settings) -> bool {
+    const OLD_DEFAULT: f32 = 0.35;
+    // Once, on the first launch after updating from a version before 0.12.
+    let seen = &settings.seen_version;
+    if !seen.is_empty() && !crate::integrations::update::newer("0.12.0", seen) {
+        return false;
+    }
+    let mut changed = false;
+    let looks = std::iter::once(&mut settings.theme)
+        .chain(settings.saved_themes.iter_mut())
+        .chain(settings.playlist_themes.values_mut());
+    for look in looks {
+        if (look.grain - OLD_DEFAULT).abs() < 1e-4 {
+            look.grain = 0.0;
+            changed = true;
+        }
+    }
+    changed
 }

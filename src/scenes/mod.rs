@@ -1,10 +1,12 @@
 mod depth;
 mod draw;
+mod illustrated;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod media;
 mod painters;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod render;
+pub mod season;
 #[cfg(test)]
 mod tests;
 
@@ -94,6 +96,11 @@ pub const PALETTES: &[Palette] = &[
         name: ALBUM,
         colors: [0x0d0d12, 0x262433, 0x5f5a7a, 0xa9a3c9, 0xeeeaf8],
     },
+    // After Album: theme codes keep each palette's place (see `CODE_CUSTOM`).
+    Palette {
+        name: "Christmas",
+        colors: [0x050914, 0x0d1830, 0x23345f, 0x7f9bd1, 0xf3f7ff],
+    },
 ];
 
 pub const STILLS: &[&str] = &[
@@ -150,6 +157,28 @@ fn picture_poster(look: &Preset) -> Option<std::sync::Arc<Poster>> {
 pub const ALBUM: &str = "From the album";
 /// The palette whose five colours the user picks.
 pub const CUSTOM: &str = "Your colors";
+/// The number theme codes use for `CUSTOM`: the palette count before Christmas was
+/// added after it. Palettes added since are numbered after this one.
+const CODE_CUSTOM: usize = 19;
+
+/// A palette's number in theme codes.
+fn palette_code(name: &str) -> usize {
+    if name == CUSTOM {
+        return CODE_CUSTOM;
+    }
+    let i = palette_index(name);
+    if i >= CODE_CUSTOM { i + 1 } else { i }
+}
+
+/// The palette a theme code number stands for.
+fn palette_from_code(code: usize, version: &str) -> Option<&'static str> {
+    match code {
+        CODE_CUSTOM if version == "tonal2" => Some(CUSTOM),
+        CODE_CUSTOM => None,
+        c if c > CODE_CUSTOM => PALETTES.get(c - 1).map(|p| p.name),
+        c => PALETTES.get(c).map(|p| p.name),
+    }
+}
 
 static ALBUM_TINT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 
@@ -271,6 +300,8 @@ named_enum!(Scene {
     Rain => "City rain",
     Ribbons => "Ribbons",
     Picture => "Your own",
+    // After Picture: theme codes keep each scene's place in this list.
+    Winter => "Christmas",
 });
 
 named_enum!(Style {
@@ -286,6 +317,60 @@ named_enum!(React {
     Flow => "Flow",
     Sparkle => "Sparkle",
 });
+
+impl Scene {
+    /// The scenes offered in the theme studio, in its order. The rest stay in `ALL`
+    /// so old theme codes still read, and draw as the scene `kept` gives.
+    pub const SHOWN: [Scene; 11] = [
+        Scene::Classic,
+        Scene::Aurora,
+        Scene::Pines,
+        Scene::Dunes,
+        Scene::Tide,
+        Scene::Liquid,
+        Scene::Synthwave,
+        Scene::Nebula,
+        Scene::Rain,
+        Scene::Ribbons,
+        Scene::Winter,
+    ];
+
+    /// The scene drawn for this one: itself, or for a retired scene the nearest
+    /// one still offered.
+    pub fn kept(self) -> Scene {
+        match self {
+            Scene::Bloom | Scene::Petals => Scene::Liquid,
+            Scene::Ink | Scene::Paper => Scene::Pines,
+            Scene::Topo | Scene::Halftone => Scene::Ribbons,
+            other => other,
+        }
+    }
+
+    /// Where the theme studio lists this scene, with "Your own" last.
+    pub fn shown_index(self) -> usize {
+        let scene = self.kept();
+        Self::SHOWN
+            .iter()
+            .position(|s| *s == scene)
+            .unwrap_or(if scene == Scene::Picture {
+                Self::SHOWN.len()
+            } else {
+                0
+            })
+    }
+
+    /// The scene at a place in the theme studio's list.
+    pub fn shown_at(index: i32) -> Scene {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| Self::SHOWN.get(i).copied())
+            .unwrap_or(if index as usize == Self::SHOWN.len() {
+                Scene::Picture
+            } else {
+                Scene::Classic
+            })
+    }
+}
 
 pub const FPS: [u32; 3] = [0, 15, 30];
 pub const INTERVALS: [u32; 4] = [1, 5, 15, 60];
@@ -332,7 +417,8 @@ impl Default for Preset {
             react: React::Pulse,
             strength: 0.6,
             dim: 0.3,
-            grain: 0.35,
+            // Grain made the scenes look rough; it's there for anyone who wants it.
+            grain: 0.0,
             rotate: false,
             rotate_minutes: 15,
             fps: 15,
@@ -392,11 +478,7 @@ impl Preset {
             scene
         };
         let palette = usize::try_from(int()?).ok()?;
-        let palette = match PALETTES.get(palette) {
-            Some(p) => p.name,
-            None if palette == PALETTES.len() && version == "tonal2" => CUSTOM,
-            None => return None,
-        };
+        let palette = palette_from_code(palette, version)?;
         let style = Style::ALL.get(usize::try_from(int()?).ok()?).copied()?;
         let react = React::ALL.get(usize::try_from(int()?).ok()?).copied()?;
         let seed = u32::try_from(int()?).ok()?;
@@ -442,7 +524,7 @@ impl Preset {
         format!(
             "tonal2.{}.{}.{}.{}.{}.{}.{}.{}.{}.{}.{}.{}{}:{}",
             self.scene.index(),
-            palette_index(&self.palette),
+            palette_code(&self.palette),
             self.style.index(),
             self.react.index(),
             self.seed,
@@ -488,9 +570,14 @@ impl Preset {
             };
             return format!("{kind} · {}", self.style.label());
         }
+        // Illustrations keep their own colours, and a palette named like its scene
+        // needn't be said twice.
+        if illustrated::is(self.scene) || self.palette == self.scene.label() {
+            return format!("{} · {}", self.scene.kept().label(), self.style.label());
+        }
         format!(
             "{} · {} · {}",
-            self.scene.label(),
+            self.scene.kept().label(),
             self.palette,
             self.style.label()
         )
@@ -517,28 +604,31 @@ pub fn gallery() -> Vec<Preset> {
     use React::*;
     use Scene::*;
     use Style::*;
-    vec![
+    let mut looks = vec![
         Preset::default(),
         look("Northern lights", Aurora, "Boreal", Glass, Pulse, 11),
         look("Golden hour", Dunes, "Saffron", Clear, Pulse, 4),
         look("Low tide", Tide, "Lagoon", Glass, Sparkle, 7),
         look("Misty pines", Pines, "Moss", Solid, Flow, 3),
-        look("Soft bloom", Bloom, "Peach", Glass, Pulse, 9),
         look("Liquid glass", Liquid, "Prism", Glass, Pulse, 5),
         look("Outrun", Synthwave, "Outrun", Neon, Pulse, 2),
-        look("Ink mountains", Ink, "Sumi", Clear, Flow, 8),
         look("Deep space", Nebula, "Nebula", Neon, Pulse, 6),
-        look("Sakura drift", Petals, "Sakura", Glass, Flow, 12),
-        look("Contours", Topo, "Glacier", Solid, Pulse, 14),
-        look("Riso pop", Halftone, "Riso", Solid, Pulse, 21),
-        look("Paper valley", Paper, "Dusk", Clear, Flow, 17),
-        look("City rain", Rain, "Tokyo", Neon, Sparkle, 19),
+        Preset {
+            // Rain is quick: at 15 frames a second it stutters.
+            fps: 30,
+            ..look("City rain", Rain, "Tokyo", Neon, Sparkle, 19)
+        },
         look("Ribbons", Ribbons, "Cyber", Neon, Pulse, 23),
-        look("Embers", Bloom, "Ember", Solid, Pulse, 31),
-        look("Lavender haze", Aurora, "Lavender", Glass, Flow, 27),
-        look("Cover glow", Bloom, ALBUM, Glass, Pulse, 41),
         look("Album waves", Ribbons, ALBUM, Clear, Flow, 43),
-    ]
+    ];
+    // Christmas eve: second in December, last the rest of the year.
+    let eve = look("Christmas eve", Winter, "Christmas", Glass, Sparkle, 25);
+    if season::christmas() {
+        looks.insert(1, eve);
+    } else {
+        looks.push(eve);
+    }
+    looks
 }
 /// How loud the music is right now, already shaped by the theme's reaction.
 #[derive(Clone, Copy, Debug, Default)]
@@ -587,25 +677,45 @@ impl Ctx {
 
 fn paint(scene: Scene, canvas: &mut Canvas, ctx: &Ctx) {
     use painters as p;
-    match scene {
+    match scene.kept() {
         Scene::Classic => canvas.fill(|_, _, u, v| {
             draw::mix(ctx.colors[2], ctx.colors[0], (v * 0.8 + u * 0.2).min(1.0))
         }),
         Scene::Aurora => p::aurora(canvas, ctx),
-        Scene::Dunes => p::dunes(canvas, ctx),
-        Scene::Tide => p::tide(canvas, ctx),
-        Scene::Pines => p::pines(canvas, ctx),
-        Scene::Bloom => p::bloom(canvas, ctx),
+        Scene::Dunes => {
+            illustrated::paint_still(scene, canvas);
+            illustrated::paint_moving(scene, canvas, ctx);
+        }
+        Scene::Tide => {
+            illustrated::paint_still(scene, canvas);
+            illustrated::paint_moving(scene, canvas, ctx);
+        }
+        Scene::Pines => {
+            illustrated::paint_still(scene, canvas);
+            illustrated::paint_moving(scene, canvas, ctx);
+        }
+
         Scene::Liquid => p::liquid(canvas, ctx),
         Scene::Synthwave => p::synthwave(canvas, ctx),
-        Scene::Ink => p::ink(canvas, ctx),
+
         Scene::Nebula => p::nebula(canvas, ctx),
-        Scene::Petals => p::petals(canvas, ctx),
-        Scene::Topo => p::topo(canvas, ctx),
-        Scene::Halftone => p::halftone(canvas, ctx),
-        Scene::Paper => p::paper(canvas, ctx),
-        Scene::Rain => p::rain(canvas, ctx),
+
+        Scene::Rain => {
+            illustrated::paint_still(scene, canvas);
+            illustrated::paint_moving(scene, canvas, ctx);
+        }
         Scene::Ribbons => p::ribbons(canvas, ctx),
+        // Retired scenes: `kept` never gives these.
+        Scene::Bloom
+        | Scene::Ink
+        | Scene::Petals
+        | Scene::Topo
+        | Scene::Halftone
+        | Scene::Paper => p::liquid(canvas, ctx),
+        Scene::Winter => {
+            illustrated::paint_still(scene, canvas);
+            illustrated::paint_moving(scene, canvas, ctx);
+        }
         Scene::Picture => match ctx.poster.as_deref() {
             Some(poster) => paint_poster(canvas, poster),
             None => canvas.fill(|_, _, u, v| {
@@ -614,32 +724,49 @@ fn paint(scene: Scene, canvas: &mut Canvas, ctx: &Ctx) {
         },
     }
 }
-pub(crate) fn paint_look(canvas: &mut Canvas, look: &Preset, time: f32, audio: Audio) {
-    let ctx = Ctx {
+/// What the painters get for `look` at `time`.
+pub(crate) fn ctx_for(look: &Preset, time: f32, audio: Audio) -> Ctx {
+    Ctx {
         time,
         seed: look.seed,
         colors: look.colors(),
         pulse: audio.pulse,
         sparkle: audio.sparkle,
         poster: picture_poster(look),
-    };
+    }
+}
+
+pub(crate) fn paint_look(canvas: &mut Canvas, look: &Preset, time: f32, audio: Audio) {
+    let ctx = ctx_for(look, time, audio);
     paint(look.scene, canvas, &ctx);
     depth::apply(look.scene, canvas, &ctx);
-    let keep = 1.0 - look.dim.clamp(0.0, 0.85);
+    shade(canvas, look.dim);
+}
+
+/// Dims a painted scene by `dim`, more towards the edges, so text reads over it.
+pub(crate) fn shade(canvas: &mut Canvas, dim: f32) {
     let (w, h) = (canvas.w.max(1), canvas.h.max(1));
-    let across: Vec<f32> = (0..w)
-        .map(|x| {
-            let du = (x as f32 + 0.5) / w as f32 - 0.5;
-            keep * (1.0 - 0.55 * du * du)
-        })
-        .collect();
+    let across: Vec<f32> = (0..w).map(|x| shade_across(x, w, dim)).collect();
     for (y, row) in canvas.px.chunks_exact_mut(w).enumerate() {
-        let dv = (y as f32 + 0.5) / h as f32 - 0.5;
-        let down = keep * 0.77 * dv * dv;
+        let down = shade_down(y, h, dim);
         for (p, a) in row.iter_mut().zip(&across) {
             *p = draw::scale(*p, a - down);
         }
     }
+}
+
+/// `shade`'s brightness for column `x` of `w`, before taking away `shade_down`.
+pub(crate) fn shade_across(x: usize, w: usize, dim: f32) -> f32 {
+    let keep = 1.0 - dim.clamp(0.0, 0.85);
+    let du = (x as f32 + 0.5) / w.max(1) as f32 - 0.5;
+    keep * (1.0 - 0.55 * du * du)
+}
+
+/// How much `shade` darkens row `y` of `h`.
+pub(crate) fn shade_down(y: usize, h: usize, dim: f32) -> f32 {
+    let keep = 1.0 - dim.clamp(0.0, 0.85);
+    let dv = (y as f32 + 0.5) / h.max(1) as f32 - 0.5;
+    keep * 0.77 * dv * dv
 }
 
 /// Bilinear scale of the canvas into `out` (3 or 4 bytes a pixel), with film grain and dither.
@@ -741,8 +868,7 @@ fn noise_table() -> &'static [i32; NOISE] {
 pub(crate) fn detail(scene: Scene) -> f32 {
     match scene {
         Scene::Nebula => 0.66,
-        Scene::Halftone => 0.72,
-        Scene::Ribbons | Scene::Topo => 0.78,
+        Scene::Ribbons => 0.78,
         Scene::Tide | Scene::Liquid => 0.85,
         _ => 1.0,
     }
@@ -769,7 +895,14 @@ pub fn surprise() -> Preset {
     let style = Style::ALL[pick(Style::ALL.len(), 2)];
     Preset {
         name: "Surprise".into(),
-        scene: Scene::ALL[1 + pick(Scene::ALL.len() - 2, 1)],
+        scene: {
+            let scenes: Vec<Scene> = Scene::ALL
+                .iter()
+                .copied()
+                .filter(|s| !matches!(s, Scene::Classic | Scene::Picture))
+                .collect();
+            scenes[pick(scenes.len(), 1)]
+        },
         palette: PALETTES[1 + pick(PALETTES.len() - 1, 3)].name.into(),
         style,
         react: React::ALL[1 + pick(React::ALL.len() - 1, 4)],

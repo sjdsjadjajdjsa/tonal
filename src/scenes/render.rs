@@ -1,6 +1,9 @@
 //! Frames for the app window, as Slint pixel buffers.
 use super::draw::{self, Canvas};
-use super::{Audio, Preset, Scene, Style, canvas_size, detail, media, paint_look, upscale};
+use super::{
+    Audio, Preset, Scene, Style, canvas_size, ctx_for, detail, illustrated, media, paint_look,
+    upscale,
+};
 use slint::{Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
 /// Keeps the scratch canvases between frames so a frame allocates only its output.
@@ -10,6 +13,9 @@ pub struct Renderer {
     back: Canvas,
     haze: Canvas,
     frame: u32,
+    /// Stills of illustrated scenes, kept at full size between frames: two, so a
+    /// crossfade between two of them doesn't refit a picture on every frame.
+    stills: [illustrated::Still; 2],
 }
 
 pub struct Frame {
@@ -27,6 +33,17 @@ impl Renderer {
         size: (u32, u32),
     ) -> Frame {
         let (w, h) = (size.0.max(1), size.1.max(1));
+        // Illustrated scenes draw at full size. A crossfade into or out of one draws
+        // both sides at full size and blends them, so nothing jumps when it ends.
+        let old_illustrated = from.is_some_and(|(old, _)| illustrated(old.scene));
+        if illustrated(look.scene) || old_illustrated {
+            let new = self.full(look, time, audio, (w, h), false);
+            let Some((old, mix)) = from else {
+                return new;
+            };
+            let before = self.full(old, time, audio, (w, h), true);
+            return blend(before, new, mix);
+        }
         let fine = from.map_or(1.0, |(old, _)| detail(old.scene));
         let (cw, ch) = canvas_size(w, h, detail(look.scene).min(fine));
         self.front.resize(cw, ch);
@@ -55,6 +72,57 @@ impl Renderer {
         Frame { image, frost }
     }
 
+    /// One look drawn on its own at full size; `back` uses the second canvas, for the
+    /// side a crossfade is leaving.
+    fn full(
+        &mut self,
+        look: &Preset,
+        time: f32,
+        audio: Audio,
+        size: (u32, u32),
+        back: bool,
+    ) -> Frame {
+        let (w, h) = size;
+        let Self {
+            front,
+            back: behind,
+            haze,
+            frame,
+            stills,
+        } = self;
+        if illustrated(look.scene) {
+            let ctx = ctx_for(look, time, audio);
+            let scene = Some(look.scene.kept());
+            // The slot already holding this scene, else the one the other side of a
+            // crossfade isn't using: new looks take the first, old ones the second.
+            let slot = stills
+                .iter()
+                .position(|s| s.scene() == scene)
+                .unwrap_or(usize::from(back));
+            let (image, frost) = stills[slot].frame(look, &ctx, size, |small| {
+                frost_from(haze, small, w / 2, h / 2)
+            });
+            return Frame { image, frost };
+        }
+        let canvas = if back { behind } else { front };
+        let (cw, ch) = canvas_size(w, h, detail(look.scene));
+        canvas.resize(cw, ch);
+        paint_look(canvas, look, time, audio);
+        *frame = frame.wrapping_add(1);
+        let mut image = SharedPixelBuffer::<Rgb8Pixel>::new(w, h);
+        upscale(
+            canvas,
+            image.make_mut_bytes(),
+            w as usize,
+            h as usize,
+            3,
+            look.grain,
+            *frame,
+        );
+        let frost = (look.style == Style::Glass).then(|| frost_from(haze, canvas, w / 2, h / 2));
+        Frame { image, frost }
+    }
+
     /// A decoded picture or video frame, dimmed like the scenes, with its frosted copy for glass.
     pub fn media_frame(&mut self, mut px: Vec<u8>, size: (u32, u32), look: &Preset) -> Frame {
         let (w, h) = (size.0.max(1) as usize, size.1.max(1) as usize);
@@ -78,39 +146,72 @@ impl Renderer {
 
     /// The frame blurred and lifted, for glass panels to show what is behind them.
     fn frost(&mut self, w: u32, h: u32) -> SharedPixelBuffer<Rgb8Pixel> {
-        let (fw, fh) = ((self.front.w / 4).max(8), (self.front.h / 4).max(6));
-        self.haze.resize(fw, fh);
-        for y in 0..fh {
-            for x in 0..fw {
-                let mut sum = [0.0f32; 3];
-                for dy in 0..4 {
-                    for dx in 0..4 {
-                        let sx = (x * 4 + dx).min(self.front.w - 1);
-                        let sy = (y * 4 + dy).min(self.front.h - 1);
-                        sum = draw::add(sum, self.front.px[sy * self.front.w + sx], 1.0 / 16.0);
-                    }
-                }
-                self.haze.px[y * fw + x] = sum;
-            }
-        }
-        for _ in 0..2 {
-            blur(&mut self.haze);
-        }
-        for p in self.haze.px.iter_mut() {
-            *p = draw::mix(*p, [1.0; 3], 0.07);
-        }
-        let mut out = SharedPixelBuffer::<Rgb8Pixel>::new(w.max(1), h.max(1));
-        upscale(
-            &self.haze,
-            out.make_mut_bytes(),
-            w.max(1) as usize,
-            h.max(1) as usize,
-            3,
-            0.0,
-            0,
-        );
-        out
+        frost_from(&mut self.haze, &self.front, w, h)
     }
+}
+
+/// Scenes drawn from an illustration at full size (src/scenes/illustrated.rs).
+fn illustrated(scene: Scene) -> bool {
+    illustrated::is(scene)
+}
+
+/// `before` fading into `after` as `mix` runs 0 to 1, eased at both ends.
+fn blend(before: Frame, mut after: Frame, mix: f32) -> Frame {
+    let t = mix.clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    let k = (t * 256.0) as u32;
+    let fade = |a: &SharedPixelBuffer<Rgb8Pixel>, b: &mut SharedPixelBuffer<Rgb8Pixel>| {
+        // A window resized mid-fade can leave the two at different sizes: show the new one.
+        if (a.width(), a.height()) != (b.width(), b.height()) {
+            return;
+        }
+        for (o, n) in a.as_bytes().iter().zip(b.make_mut_bytes()) {
+            *n = ((u32::from(*o) * (256 - k) + u32::from(*n) * k) >> 8) as u8;
+        }
+    };
+    fade(&before.image, &mut after.image);
+    match (&before.frost, &mut after.frost) {
+        (Some(a), Some(b)) => fade(a, b),
+        (Some(a), None) if t < 0.5 => after.frost = Some(a.clone()),
+        _ => {}
+    }
+    after
+}
+
+/// `src` blurred and lifted into a `w` by `h` image, using `haze` as scratch.
+fn frost_from(haze: &mut Canvas, src: &Canvas, w: u32, h: u32) -> SharedPixelBuffer<Rgb8Pixel> {
+    let (fw, fh) = ((src.w / 4).max(8), (src.h / 4).max(6));
+    haze.resize(fw, fh);
+    for y in 0..fh {
+        for x in 0..fw {
+            let mut sum = [0.0f32; 3];
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let sx = (x * 4 + dx).min(src.w - 1);
+                    let sy = (y * 4 + dy).min(src.h - 1);
+                    sum = draw::add(sum, src.px[sy * src.w + sx], 1.0 / 16.0);
+                }
+            }
+            haze.px[y * fw + x] = sum;
+        }
+    }
+    for _ in 0..2 {
+        blur(haze);
+    }
+    for p in haze.px.iter_mut() {
+        *p = draw::mix(*p, [1.0; 3], 0.07);
+    }
+    let mut out = SharedPixelBuffer::<Rgb8Pixel>::new(w.max(1), h.max(1));
+    upscale(
+        haze,
+        out.make_mut_bytes(),
+        w.max(1) as usize,
+        h.max(1) as usize,
+        3,
+        0.0,
+        0,
+    );
+    out
 }
 
 fn blur(c: &mut Canvas) {

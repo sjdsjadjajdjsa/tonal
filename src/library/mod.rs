@@ -26,8 +26,22 @@ struct Meta {
     album_id: Option<String>,
 }
 
+/// What autoplay knows about your listening (see `Library::taste`).
+#[derive(Clone, Debug, Default)]
+pub struct Taste {
+    pub played: std::collections::HashSet<String>,
+    pub skipped: std::collections::HashSet<String>,
+    pub artist_skips: std::collections::HashMap<String, u32>,
+    pub liked_artists: std::collections::HashSet<String>,
+}
+
 /// A day in milliseconds, the unit of the play and like times.
 const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// Milliseconds since the epoch, the unit of the play and like times.
+pub fn now_ms() -> i64 {
+    now()
+}
 
 fn now() -> i64 {
     std::time::SystemTime::now()
@@ -165,6 +179,13 @@ impl Library {
             tx.execute_batch("ALTER TABLE tracks ADD COLUMN meta TEXT; PRAGMA user_version=2;")?;
             tx.commit()?;
         }
+        // Songs skipped early, or turned down from autoplay (`nope`), so autoplay learns.
+        // An added table, so the schema version stays and older Tonals still open it.
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS skips (track_id TEXT NOT NULL, artist TEXT NOT NULL,
+                at INTEGER NOT NULL, nope INTEGER NOT NULL DEFAULT 0);
+            CREATE INDEX IF NOT EXISTS skips_at ON skips(at);",
+        )?;
         Ok(Self {
             conn: Arc::new(parking_lot::Mutex::new(conn)),
         })
@@ -343,6 +364,71 @@ impl Library {
         Ok(())
     }
 
+    /// How many songs were ever played, and when the first one was (ms since the epoch).
+    pub fn listening(&self) -> (u64, Option<i64>) {
+        let conn = self.conn.lock();
+        conn.query_row("SELECT COUNT(*),MIN(played_at) FROM plays", [], |row| {
+            Ok((row.get::<_, i64>(0)?.max(0) as u64, row.get(1)?))
+        })
+        .unwrap_or((0, None))
+    }
+
+    /// Notes that `track` was skipped early, or with `nope`, turned down from autoplay.
+    pub fn record_skip(&self, track: &Track, nope: bool) -> anyhow::Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO skips VALUES (?1,?2,?3,?4)",
+            params![track.id, track.artist.to_lowercase(), now(), nope],
+        )?;
+        Ok(())
+    }
+
+    /// What autoplay should know about your taste since `since` (ms): songs played,
+    /// songs skipped or turned down, how often each artist was skipped, and the
+    /// artists of your liked songs (lowercase).
+    pub fn taste(&self, played_since: i64, skipped_since: i64) -> Taste {
+        let conn = self.conn.lock();
+        let mut taste = Taste::default();
+        let strings = |sql: &str, at: i64| -> Vec<String> {
+            conn.prepare(sql)
+                .and_then(|mut stmt| {
+                    stmt.query_map([at], |row| row.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap_or_default()
+        };
+        taste.played = strings(
+            "SELECT DISTINCT track_id FROM plays WHERE played_at>=?1",
+            played_since,
+        )
+        .into_iter()
+        .collect();
+        taste.skipped = strings(
+            "SELECT DISTINCT track_id FROM skips WHERE at>=?1",
+            skipped_since,
+        )
+        .into_iter()
+        .collect();
+        if let Ok(mut stmt) =
+            conn.prepare("SELECT artist,COUNT(*) FROM skips WHERE at>=?1 GROUP BY artist")
+            && let Ok(rows) = stmt.query_map([skipped_since], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?.max(0) as u32,
+                ))
+            })
+        {
+            taste.artist_skips = rows.flatten().collect();
+        }
+        taste.liked_artists = strings(
+            "SELECT DISTINCT lower(t.artist) FROM liked l JOIN tracks t ON t.id=l.track_id WHERE ?1=?1",
+            0,
+        )
+        .into_iter()
+        .collect();
+        taste
+    }
+
     pub fn recent(&self, limit: usize) -> anyhow::Result<Vec<Track>> {
         tracks_query(&self.conn.lock(), "JOIN (SELECT track_id,MAX(rowid) AS seq,MAX(played_at) AS last FROM plays GROUP BY track_id) p
             ON p.track_id=t.id ORDER BY p.last DESC,p.seq DESC LIMIT ?1", [limit as i64])
@@ -517,7 +603,8 @@ impl Library {
         )
     }
 
-    fn load_json<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
+    /// A value stored under `key` in the key-value table, as JSON.
+    pub fn load_json<T: serde::de::DeserializeOwned>(&self, key: &str) -> Option<T> {
         let json: String = self
             .conn
             .lock()
@@ -526,7 +613,7 @@ impl Library {
         serde_json::from_str(&json).ok()
     }
 
-    fn save_json(&self, key: &str, value: &impl Serialize) -> anyhow::Result<()> {
+    pub fn save_json(&self, key: &str, value: &impl Serialize) -> anyhow::Result<()> {
         self.conn.lock().execute(
             "INSERT INTO kv VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             params![key, serde_json::to_string(value)?],
@@ -560,6 +647,18 @@ impl Library {
             .query_map([since.unwrap_or(i64::MIN)], |row| {
                 Ok((row_track(row)?, row.get::<_, i64>(10)?.max(0) as u64))
             })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The last `limit` plays, newest first, each with when it played (ms since the epoch).
+    pub fn plays(&self, limit: usize) -> anyhow::Result<Vec<(Track, i64)>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS},p.played_at FROM plays p JOIN tracks t ON t.id=p.track_id
+            ORDER BY p.played_at DESC,p.rowid DESC LIMIT ?1"
+        ))?;
+        Ok(stmt
+            .query_map([limit as i64], |row| Ok((row_track(row)?, row.get(10)?)))?
             .collect::<rusqlite::Result<_>>()?)
     }
 
@@ -822,6 +921,8 @@ mod tests {
         let albums: Vec<_> = l.recent_albums(5)?.into_iter().map(|t| t.title).collect();
         assert_eq!(albums, ["Alpha", "Beta"]);
         assert_eq!(l.recent_albums(1)?.len(), 1);
+        let plays: Vec<_> = l.plays(2)?.into_iter().map(|(t, _)| t.id).collect();
+        assert_eq!(plays, [a2.id.clone(), b1.id.clone()]);
         let mut online = track("online");
         online.id = "yt:online".into();
         online.title = "Under 100% Pressure".into();

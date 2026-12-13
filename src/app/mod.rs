@@ -1,12 +1,18 @@
+mod autoplay;
 mod browse;
 mod collection;
 mod controller;
 #[cfg(feature = "debug-hooks")]
 mod debug;
+mod discover;
 mod equalizer;
 mod integrations;
 mod library_actions;
+#[cfg(target_os = "macos")]
+mod macos;
+mod menus;
 mod models;
+mod notices;
 mod now_playing;
 mod palette;
 mod playback;
@@ -28,6 +34,17 @@ use controller::Controller;
 use parking_lot::Mutex;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::sync::Arc;
+
+/// Home's heading, by the hour on this computer's clock.
+fn greeting() -> &'static str {
+    let ms = crate::library::now_ms() + crate::scenes::season::utc_offset_ms();
+    match ms.rem_euclid(86_400_000) / 3_600_000 {
+        5..=11 => "Good morning",
+        12..=17 => "Good afternoon",
+        18..=22 => "Good evening",
+        _ => "Late night listening",
+    }
+}
 
 /// The native window, once winit has made it: Windows' media controls need it.
 #[cfg(windows)]
@@ -89,6 +106,11 @@ pub fn run() -> anyhow::Result<()> {
         && let Err(e) = library.save_settings(&settings)
     {
         log::warn!("Could not save settings after dropping orphan theme pins: {e:#}");
+    }
+    if themes::drop_old_grain(&mut settings)
+        && let Err(e) = library.save_settings(&settings)
+    {
+        log::warn!("Could not save settings after clearing old grain: {e:#}");
     }
     equalizer::follow_preset(&mut settings);
     crate::sources::set_cookies_browser(&settings.youtube_cookies);
@@ -154,12 +176,24 @@ pub fn run() -> anyhow::Result<()> {
     window.set_top_artists(ModelRc::new(VecModel::<crate::CardRow>::default()));
     window.set_top_albums(ModelRc::new(VecModel::<crate::CardRow>::default()));
     window.set_recent_albums(ModelRc::new(VecModel::<crate::CardRow>::default()));
+    window.set_home_mixes(ModelRc::new(VecModel::<crate::CardRow>::default()));
+    window.set_new_releases(ModelRc::new(VecModel::<crate::CardRow>::default()));
     window.set_album_colors(settings.album_colors);
+    window.set_ambient_on(settings.ambient);
+    window.set_greeting(greeting().into());
+    window.set_native_menu(cfg!(any(target_os = "macos", windows)));
+    window.set_mac(cfg!(target_os = "macos"));
+    window.set_smart_shuffle(settings.smart_shuffle);
+    settings::apply_festive(&window, settings.festive);
     window.global::<crate::Motion>().set_on(settings.motion);
     window
         .global::<crate::WaveLook>()
         .set_flash(models::flash(&settings.beat_flash));
     window.set_playlists(ModelRc::new(VecModel::<PlaylistRow>::default()));
+    window.set_notices(ModelRc::new(VecModel::<crate::Notice>::default()));
+    window.set_search_top(ModelRc::new(VecModel::<crate::CardRow>::default()));
+    window.set_suggestions(models::strings(Vec::new()));
+    window.set_recent_searches(models::strings(settings.recent_searches.clone()));
     window.set_settings(ModelRc::new(VecModel::<SettingRow>::from(
         models::settings(&settings),
     )));
@@ -275,10 +309,14 @@ pub fn run() -> anyhow::Result<()> {
             }
             winit::event::WindowEvent::Occluded(covered) => {
                 themes::set_occluded(*covered);
+                let covered = *covered;
+                c.ui(move |w| w.global::<crate::Motion>().set_covered(covered));
                 EventResult::Propagate
             }
             winit::event::WindowEvent::Resized(size) => {
-                themes::set_minimized(size.width == 0 || size.height == 0);
+                let minimized = size.width == 0 || size.height == 0;
+                themes::set_minimized(minimized);
+                c.ui(move |w| w.global::<crate::Motion>().set_minimized(minimized));
                 themes::set_size(size.width, size.height);
                 EventResult::Propagate
             }
@@ -298,20 +336,30 @@ pub fn run() -> anyhow::Result<()> {
         }
     });
     let c = app.clone();
-    window.on_menu(move |index| {
-        c.state.lock().selected = usize::try_from(index).ok();
-    });
+    window.on_menu(move |list, index| c.open_menu(&list, index));
     let c = app.clone();
-    window.on_menu_action(move |action| {
-        let index = c.state.lock().selected;
-        if let Some(i) = index {
-            c.track_action(i, &action);
-        }
-    });
+    window.on_menu_action(move |action| c.menu_action(&action));
+    let menus = window.global::<crate::Menus>();
+    let c = app.clone();
+    menus.on_card_opened(move |kind, index| c.card_menu(&kind, index));
+    let c = app.clone();
+    menus.on_card_action(move |kind, index, action| c.card_action(&kind, index, &action));
     let c = app.clone();
     window.on_add_playlist(move |id| c.add_playlist(id as i64));
     let c = app.clone();
     window.on_command(move |command| c.command(&command));
+    let c = app.clone();
+    window.on_notice_action(move |id, which| c.notice_action(id, &which));
+    let weak = window.as_weak();
+    window.on_frost_reshape(move || {
+        if let Some(w) = weak.upgrade() {
+            themes::reshape_frost(&w);
+        }
+    });
+    let c = app.clone();
+    window.on_suggest(move |query| c.suggest(query.to_string()));
+    let c = app.clone();
+    window.on_forget_search(move |index| c.forget_search(index));
     app.themes_init(&window);
     let c = app.clone();
     window
@@ -363,6 +411,7 @@ pub fn run() -> anyhow::Result<()> {
             if action == "jump" {
                 c.player.jump(i as usize);
             } else {
+                c.turned_down(i as usize);
                 c.player.remove(i as usize);
             }
         }
@@ -458,10 +507,43 @@ pub fn run() -> anyhow::Result<()> {
     if window.get_source() == 0 {
         app.check_youtube_runtime();
     }
+    // Before anything plays: "has this library played songs?" tells an update from
+    // a first launch.
+    app.whats_new();
+    // Suggestion cards wait a minute, so opening Tonal isn't met with them.
+    let c = app.clone();
+    slint::Timer::single_shot(std::time::Duration::from_secs(60), move || {
+        c.offer_promos(10)
+    });
     let c = app.clone();
     slint::Timer::single_shot(std::time::Duration::from_secs(6), move || {
         c.update_check(true);
         c.sync_offline();
+        // Tonal can stay open for weeks, so look again once a day. The clock is
+        // read each hour, as a sleeping Mac pauses timers but not the date.
+        let c = c.clone();
+        tokio::spawn(async move {
+            let mut last = std::time::SystemTime::now();
+            let mut december = crate::scenes::season::christmas();
+            let c2 = c.clone();
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
+                c2.ui(|w| w.set_greeting(greeting().into()));
+                // December came or went while Tonal stayed open.
+                if crate::scenes::season::christmas() != december {
+                    december = !december;
+                    let on = c.state.lock().settings.festive;
+                    c.ui(move |w| settings::apply_festive(&w, on));
+                    let offer = c.clone();
+                    c.ui(move |_| offer.offer_promos(10));
+                }
+                let now = std::time::SystemTime::now();
+                if now.duration_since(last).unwrap_or_default().as_secs() >= 24 * 60 * 60 {
+                    last = now;
+                    c.update_check(true);
+                }
+            }
+        });
     });
     #[cfg(feature = "debug-hooks")]
     debug::debug_hooks(&app, &window);

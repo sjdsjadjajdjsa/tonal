@@ -8,6 +8,26 @@ impl Controller {
             let on = self.state.lock().settings.album_colors;
             self.ui(move |w| w.set_album_colors(on));
         }
+        if key == "festive" {
+            let on = self.state.lock().settings.festive;
+            self.ui(move |w| apply_festive(&w, on));
+        }
+        if key == "ambient" {
+            let (on, track) = {
+                let mut s = self.state.lock();
+                s.ambient_url = None;
+                (s.settings.ambient, s.current.clone())
+            };
+            self.ui(move |w| {
+                w.set_ambient_on(on);
+                if !on {
+                    w.set_ambient(slint::Image::default());
+                }
+            });
+            if let Some(t) = track.filter(|_| on) {
+                self.load_ambient(t.artwork_url, t.id);
+            }
+        }
         if key == "beat_flash" {
             let k = models::flash(&self.state.lock().settings.beat_flash);
             self.ui(move |w| w.global::<crate::WaveLook>().set_flash(k));
@@ -109,6 +129,16 @@ impl Controller {
                     s.album_colors = v;
                 }
             }
+            "ambient" => {
+                if let Ok(v) = value.parse() {
+                    s.ambient = v;
+                }
+            }
+            "festive" => {
+                if let Ok(v) = value.parse() {
+                    s.festive = v;
+                }
+            }
             "replaygain" => {
                 if let Ok(v) = value.parse() {
                     s.replaygain = v;
@@ -176,16 +206,128 @@ impl Controller {
                     State::Failed
                 }
             };
-            match &state {
-                State::Available { version, .. } => this.status(format!(
-                    "Tonal {version} is out · Settings, Updates to install it"
-                )),
+            log::info!("Update check: {state:?}");
+            let found = state.clone();
+            update::set_state(state);
+            this.refresh_settings();
+            match found {
+                State::Available { version, url } => this.update_notice(version, url, quiet),
                 State::Current if !quiet => this.status("Tonal is up to date"),
                 _ => {}
             }
-            update::set_state(state);
-            this.refresh_settings();
         });
+    }
+
+    /// The notice that a new version is out. Closing it keeps it away for a few days
+    /// on its own, but checking by hand always shows it.
+    fn update_notice(&self, version: String, url: Option<String>, quiet: bool) {
+        use super::notices::{Action, Notice, icons};
+        let title = format!("Tonal {version} is out");
+        // The daily check finding the same version shouldn't replay the card.
+        if self.showing("update", &title) {
+            return;
+        }
+        let now = crate::library::now_ms();
+        {
+            let s = self.state.lock();
+            let snoozed = s.settings.update_skipped == version
+                && now - s.settings.update_skipped_at < UPDATE_SNOOZE_MS;
+            if quiet && snoozed {
+                return;
+            }
+        }
+        let notes = crate::integrations::update::notes();
+        let (button, body) = if url.is_some() {
+            (
+                "Install",
+                "Install it now and Tonal restarts on the new version.",
+            )
+        } else {
+            ("Download", "Get it from the download page.")
+        };
+        let mut notice = Notice::new("update", icons::DOWNLOAD, title)
+            .body(body)
+            .primary(button, Action::InstallUpdate)
+            .on_close(Action::SkipUpdate(version.clone()));
+        if !notes.is_empty() {
+            notice = notice.secondary(
+                "What's new",
+                Action::ShowNotes {
+                    confirm: Some(format!("{button} {version}")),
+                    version,
+                    notes,
+                },
+            );
+        }
+        self.notify(notice);
+    }
+
+    /// The release notes of `version` in a dialog, with a button labelled `confirm`
+    /// that installs it, if given.
+    pub(super) fn show_notes(&self, version: String, notes: String, confirm: Option<String>) {
+        self.state.lock().notes_page = crate::integrations::update::tag_page(&version);
+        let heading = format!("What's new in {version}");
+        let confirm = confirm.unwrap_or_default();
+        self.ui(move |w| {
+            w.set_dialog_heading(heading.into());
+            w.set_dialog_value(notes.into());
+            w.set_dialog_confirm(confirm.into());
+            w.set_dialog("notes".into());
+        });
+    }
+
+    /// After an update, once: a notice offering what changed in this version. The
+    /// version counts as seen only once the notes arrived, so being offline at the
+    /// first launch doesn't lose the notice.
+    pub(super) fn whats_new(&self) {
+        use crate::integrations::update::{self, VERSION};
+        let seen = self.state.lock().settings.seen_version.clone();
+        if seen == VERSION {
+            return;
+        }
+        // Versions before 0.12 didn't keep this, so anyone with plays has updated.
+        let updated = if seen.is_empty() {
+            self.library.listening().0 > 0
+        } else {
+            update::newer(VERSION, &seen)
+        };
+        if !updated {
+            self.mark_seen();
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            use super::notices::{Action, Notice, icons};
+            let notes = match update::notes_for(VERSION).await {
+                Ok(notes) => notes,
+                Err(e) => return log::warn!("Release notes: {e:#}"),
+            };
+            this.mark_seen();
+            if notes.is_empty() {
+                return;
+            }
+            this.notify(
+                Notice::new(
+                    "whats-new",
+                    icons::SPARKLE,
+                    format!("Tonal is now {VERSION}"),
+                )
+                .body("See what changed in this update.")
+                .primary(
+                    "What's new",
+                    Action::ShowNotes {
+                        version: VERSION.into(),
+                        notes,
+                        confirm: None,
+                    },
+                ),
+            );
+        });
+    }
+
+    fn mark_seen(&self) {
+        self.state.lock().settings.seen_version = crate::integrations::update::VERSION.into();
+        self.save_settings();
     }
 
     /// Settings, Updates: checks, then installs what it found.
@@ -193,7 +335,8 @@ impl Controller {
         use crate::integrations::update::{self, State};
         let (version, url) = match update::state() {
             State::Available { version, url } => (version, url),
-            State::Checking | State::Installing => return,
+            State::Checking => return self.status("Still checking for updates, one moment"),
+            State::Installing => return,
             _ => return self.update_check(false),
         };
         let Some(url) = url else {
@@ -201,6 +344,7 @@ impl Controller {
             return;
         };
         update::set_state(State::Installing);
+        self.unnotify("update");
         self.refresh_settings();
         self.status(format!("Installing Tonal {version}…"));
         let this = self.clone();
@@ -277,6 +421,19 @@ pub fn parse_color(value: &str) -> Option<slint::Color> {
         rgb as u8,
     ))
 }
+
+/// The Christmas icon in December when `on`, as the window icon and in the Dock.
+pub(super) fn apply_festive(window: &crate::AppWindow, on: bool) {
+    let festive = on && crate::scenes::season::christmas();
+    window.set_festive(festive);
+    #[cfg(target_os = "macos")]
+    super::macos::set_dock_icon(
+        festive.then_some(include_bytes!("../../packaging/macos/icon-christmas.png").as_slice()),
+    );
+}
+
+/// How long closing the update notice keeps it away: three days.
+const UPDATE_SNOOZE_MS: i64 = 3 * 24 * 60 * 60 * 1000;
 
 #[cfg(test)]
 mod tests {

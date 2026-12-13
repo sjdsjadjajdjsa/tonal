@@ -38,6 +38,8 @@ component Chip inherits Rectangle {
 /// The equalizer: preset chips, a headphone correction underneath, and a curve with one
 /// handle per band. Up and down sets a band's gain, sideways its frequency.
 export component EqPanel inherits VerticalLayout {
+    /// A short window: a lower graph, so everything fits.
+    in property <bool> compact;
     in property <[float]> gains;
     /// Where each band sits on the 20 Hz to 20 kHz log axis, 0 to 1.
     in property <[float]> spots;
@@ -119,7 +121,7 @@ export component EqPanel inherits VerticalLayout {
         HorizontalLayout {
             spacing: 4px;
             alignment: start;
-            for name in ["Flat", "Bass", "Vocal", "Bright"]: Chip {
+            for name in ["Original", "Bass boost", "Clear vocals"]: Chip {
                 text: name;
                 locked: root.bypassed;
                 active: !root.bypassed && root.preset == name;
@@ -129,11 +131,21 @@ export component EqPanel inherits VerticalLayout {
         HorizontalLayout {
             spacing: 4px;
             alignment: start;
-            for name in ["Warm", "Late night"]: Chip {
+            for name in ["Sparkle", "Warm", "Party", "Late night"]: Chip {
                 text: name;
                 locked: root.bypassed;
                 active: !root.bypassed && root.preset == name;
                 clicked => { root.choose(name); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            alignment: start;
+            Chip {
+                text: "Lo-fi";
+                locked: root.bypassed;
+                active: !root.bypassed && root.preset == "Lo-fi";
+                clicked => { root.choose("Lo-fi"); }
             }
             Chip { text: "Custom"; passive: true; active: !root.bypassed && root.preset == "Custom"; }
             if root.preset == "Custom" && !root.bypassed: Chip {
@@ -150,6 +162,23 @@ export component EqPanel inherits VerticalLayout {
                     search.show();
                 }
             }
+        }
+        // What the chosen preset does, in words anyone can follow.
+        Label {
+            text: root.bypassed ? "Off: you hear the song without the equalizer."
+                : root.preset == "Original" ? "The song as it was mixed."
+                : root.preset == "Bass boost" ? "More thump and rumble in the low end."
+                : root.preset == "Clear vocals" ? "Voices up front, easier to follow."
+                : root.preset == "Sparkle" ? "Crisper detail: cymbals, guitars, air."
+                : root.preset == "Warm" ? "Softer and fuller, gentle on the ears."
+                : root.preset == "Party" ? "Big bass and bright highs, like a club."
+                : root.preset == "Late night" ? "Easy listening at low volume."
+                : root.preset == "Lo-fi" ? "Mellow and muffled, like an old tape."
+                : root.preset == "Custom" ? "Your own curve. Drag the dots to shape it."
+                : "One of your own presets.";
+            font-size: 12px;
+            color: Theme.muted;
+            wrap: word-wrap;
         }
         if root.saved.length > 0: Flickable {
             height: 28px;
@@ -265,9 +294,9 @@ export component EqPanel inherits VerticalLayout {
         }
     }
 
+    // Square: the curve's fill runs to the edges, and the renderer can't round it.
     graph := Rectangle {
-        height: 176px;
-        border-radius: Theme.radius-l;
+        height: root.compact ? 112px : 176px;
         background: Theme.text.with-alpha(0.025);
         clip: true;
 

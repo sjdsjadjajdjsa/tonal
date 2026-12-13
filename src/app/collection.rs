@@ -21,6 +21,10 @@ pub struct Collection {
     pub top_albums: Vec<Top>,
     /// Home's "Jump back in" albums.
     pub recent_albums: Vec<Top>,
+    /// Home's "Made for you" mixes.
+    pub mixes: Vec<super::discover::Mix>,
+    /// Home's "New from your artists" releases.
+    pub releases: Vec<AlbumRef>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -162,11 +166,12 @@ fn card(title: String, subtitle: String) -> CardRow {
         title: title.into(),
         subtitle: subtitle.into(),
         art: Default::default(),
+        round: false,
     }
 }
 
 /// Keeps covers that are already loaded when the same cards come back in another order.
-fn keep_art(model: &slint::ModelRc<CardRow>, rows: &mut [CardRow]) -> Vec<usize> {
+pub(super) fn keep_art(model: &slint::ModelRc<CardRow>, rows: &mut [CardRow]) -> Vec<usize> {
     let mut missing = Vec::new();
     for (i, row) in rows.iter_mut().enumerate() {
         let old = (0..model.row_count())
@@ -207,6 +212,8 @@ impl Controller {
                 w.get_top_artists(),
                 w.get_top_albums(),
                 w.get_recent_albums(),
+                w.get_home_mixes(),
+                w.get_new_releases(),
             ] {
                 models::update(model, Vec::new());
             }
@@ -289,7 +296,7 @@ impl Controller {
     }
 
     /// Fills in card covers, checking each row is still the same card when it arrives.
-    fn load_cards(
+    pub(super) fn load_cards(
         &self,
         generation: u64,
         list: &'static str,
@@ -318,6 +325,9 @@ impl Controller {
                                 "local-albums" => w.get_local_albums(),
                                 "top-artists" => w.get_top_artists(),
                                 "recent-albums" => w.get_recent_albums(),
+                                "home-mixes" => w.get_home_mixes(),
+                                "new-releases" => w.get_new_releases(),
+                                "search-top" => w.get_search_top(),
                                 _ => w.get_top_albums(),
                             };
                             if let Some(mut row) = model.row_data(index) {
@@ -431,6 +441,8 @@ impl Controller {
         let s = self.state.lock();
         let c = &s.collection;
         match kind {
+            "search-top" => s.found.get(index).cloned(),
+            "new-release" => c.releases.get(index).cloned().map(Nav::Album),
             "local-album" => c.albums.get(index).map(|a| {
                 Nav::Album(AlbumRef {
                     source: SourceKind::Local,

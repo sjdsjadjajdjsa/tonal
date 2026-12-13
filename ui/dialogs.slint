@@ -1,4 +1,5 @@
 import { Theme, Icons, Label, Icon, Button, TextField, IconButton, Motion, Ease } from "theme.slint";
+import { ScrollView } from "scroll.slint";
 
 export struct PaletteItem {
     title: string,
@@ -123,6 +124,8 @@ export component Dialog inherits Rectangle {
     in property <string> kind;
     in property <string> heading;
     in-out property <string> value;
+    /// The main button on release notes, like "Install 0.12.0"; empty shows Done.
+    in property <string> confirm;
     private property <bool> copied;
     callback submit(string);
     callback dismiss;
@@ -168,7 +171,18 @@ export component Dialog inherits Rectangle {
                 font-size: 12.5px;
                 color: Theme.muted;
             }
-            if root.kind != "delete": HorizontalLayout {
+            if root.kind == "notes": ScrollView {
+                height: min(notes.preferred-height, 340px);
+                content-height: notes.preferred-height;
+                notes := Label {
+                    width: parent.width - 14px;
+                    text: root.value;
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    color: Theme.muted;
+                }
+            }
+            if root.kind != "delete" && root.kind != "notes": HorizontalLayout {
                 spacing: 8px;
                 field := TextField {
                     text <=> root.value;
@@ -190,12 +204,153 @@ export component Dialog inherits Rectangle {
             HorizontalLayout {
                 alignment: end;
                 spacing: 8px;
-                Button { text: "Cancel"; clicked => { root.dismiss(); } }
+                if root.kind == "notes": Button { text: "View on GitHub"; icon: Icons.link; clicked => { root.submit("GITHUB"); } }
+                if root.kind == "notes": Button {
+                    text: root.confirm != "" ? root.confirm : "Done";
+                    primary: true;
+                    clicked => {
+                        if root.confirm != "" { root.submit("INSTALL"); } else { root.dismiss(); }
+                    }
+                }
+                if root.kind != "notes": Button { text: "Cancel"; clicked => { root.dismiss(); } }
                 if root.kind == "delete": Button { text: "Delete"; danger: true; clicked => { root.submit("DELETE"); } }
-                if root.kind != "delete": Button {
+                if root.kind != "delete" && root.kind != "notes": Button {
                     text: root.kind == "import" ? "Import" : root.kind == "create" ? "Create" : root.kind == "theme-code" ? "Load" : "Save";
                     primary: true;
                     clicked => { root.submit(root.value); }
+                }
+            }
+        }
+    }
+}
+
+struct Shortcut {
+    keys: [string],
+    action: string,
+}
+
+/// One key, drawn as a small rounded cap.
+component KeyCap inherits Rectangle {
+    in property <string> text;
+    height: 22px;
+    width: max(22px, cap.preferred-width + 14px);
+    border-radius: Theme.radius-s;
+    // A filled cap: thin outlines break up into dots on curves in this renderer.
+    background: Theme.hover;
+    cap := Label {
+        text: root.text;
+        font-size: 11.5px;
+        font-weight: 600;
+        horizontal-alignment: center;
+    }
+}
+
+component ShortcutGroup inherits VerticalLayout {
+    in property <string> heading;
+    in property <[Shortcut]> rows;
+    alignment: start;
+    Label {
+        height: 28px;
+        text: root.heading;
+        font-size: 13px;
+        font-weight: 650;
+        vertical-alignment: top;
+    }
+    for row in root.rows: HorizontalLayout {
+        height: 28px;
+        spacing: 12px;
+        Label {
+            text: row.action;
+            font-size: 13px;
+            color: Theme.muted;
+            horizontal-stretch: 1;
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            for key in row.keys: VerticalLayout {
+                alignment: center;
+                KeyCap { text: key; }
+            }
+        }
+    }
+}
+
+/// Every keyboard shortcut, opened with ? or View → Keyboard Shortcuts.
+export component ShortcutsSheet inherits Rectangle {
+    /// Names the keys the way a Mac does; Slint reports Command as control there.
+    in property <bool> mac;
+    callback dismiss;
+    private property <string> cmd: root.mac ? "Cmd" : "Ctrl";
+    private property <string> alt: root.mac ? "Option" : "Alt";
+    // What the `keys` handler in app.slint and `on_shortcut` in src/app/mod.rs do;
+    // change them together.
+    private property <[Shortcut]> playback: [
+        { keys: ["Space"], action: "Play or pause" },
+        { keys: [root.cmd, "→"], action: "Next song" },
+        { keys: [root.cmd, "←"], action: "Previous song" },
+        { keys: ["→"], action: "Forward 5 seconds" },
+        { keys: ["←"], action: "Back 5 seconds" },
+        { keys: [root.cmd, "↑"], action: "Volume up" },
+        { keys: [root.cmd, "↓"], action: "Volume down" },
+        { keys: [root.cmd, "L"], action: "Like the song playing" },
+        { keys: ["1 – 9"], action: "Equalizer preset" },
+    ];
+    private property <[Shortcut]> navigation: [
+        { keys: [root.cmd, "K"], action: "Quick search" },
+        { keys: [root.cmd, "F"], action: "Search" },
+        { keys: [root.alt, "←"], action: "Back" },
+        { keys: [root.alt, "→"], action: "Forward" },
+        { keys: ["Esc"], action: "Close" },
+    ];
+    private property <[Shortcut]> view: [
+        { keys: [root.cmd, "N"], action: "Now playing" },
+        { keys: [root.cmd, "M"], action: "Mini player" },
+        { keys: ["?"], action: "Keyboard shortcuts" },
+    ];
+    private property <float> shown: Motion.on ? 0 : 1;
+    init => { root.shown = 1; }
+    animate shown { duration: Motion.on ? 240ms : 0ms; easing: Ease.arrive; }
+    background: #000000a8.with-alpha(0.66 * root.shown);
+    TouchArea { clicked => { root.dismiss(); } }
+    FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if event.text == Key.Escape || event.text == "?" {
+                root.dismiss();
+                return accept;
+            }
+            reject
+        }
+    }
+    card := Rectangle {
+        width: min(680px, root.width - 48px);
+        height: body.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 + 14px * (1 - root.shown);
+        opacity: root.shown;
+        background: Theme.popup;
+        border-radius: Theme.radius-l;
+        TouchArea { }
+        body := VerticalLayout {
+            padding: 24px;
+            spacing: 16px;
+            HorizontalLayout {
+                Label { text: "Keyboard shortcuts"; font-size: 18px; font-weight: 700; }
+                IconButton { icon: Icons.close; size: 30px; icon-size: 16px; clicked => { root.dismiss(); } }
+            }
+            HorizontalLayout {
+                spacing: 40px;
+                ShortcutGroup {
+                    horizontal-stretch: 1;
+                    heading: "Playback";
+                    rows: root.playback;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    spacing: 16px;
+                    ShortcutGroup { heading: "Navigation"; rows: root.navigation; }
+                    ShortcutGroup { heading: "View"; rows: root.view; }
                 }
             }
         }

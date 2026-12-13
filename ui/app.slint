@@ -1,23 +1,29 @@
 import { Theme, Icons, Label, Icon, IconButton, Button, Segmented, TextField, Motion, Ease, Reveal } from "theme.slint";
 import { Sidebar, PlaylistRow } from "sidebar.slint";
-import { TrackList, TrackRow } from "track-list.slint";
+import { TrackList, TrackRow, TrackMenu, CardMenu, Menus } from "track-list.slint";
 import { PlayerBar } from "player-bar.slint";
 import { SettingsView, SettingRow, LyricsView, LyricRow } from "views.slint";
-import { Dialog, Palette, PaletteItem } from "dialogs.slint";
-import { ArtistView, AlbumView, AlbumGrid, StatsView, CardRow, CardGrid, MixTile } from "browse.slint";
+import { Dialog, Palette, PaletteItem, ShortcutsSheet } from "dialogs.slint";
+import { ArtistView, AlbumView, AlbumGrid, StatsView, CardRow, CardGrid, MixTile, MixCard } from "browse.slint";
 import { EqPanel } from "equalizer.slint";
 import { NowPlayingView } from "now-playing.slint";
 import { ThemesView, ThemeStudio, ThemeCard, PaletteRow } from "themes.slint";
 
 import { WaveLook } from "visualizer.slint";
-export { PaletteItem, TrackRow, PlaylistRow, SettingRow, LyricRow, CardRow, Theme, ThemeStudio, ThemeCard, PaletteRow, WaveLook, Motion }
+import { ScrollView } from "scroll.slint";
+import { Notices, Notice } from "notices.slint";
+import { Ambient } from "ambient.slint";
+import { NowPanel } from "now-panel.slint";
+export { Notice, PaletteItem, TrackRow, TrackMenu, CardMenu, Menus, PlaylistRow, SettingRow, LyricRow, CardRow, Theme, ThemeStudio, ThemeCard, PaletteRow, WaveLook, Motion }
 
 export component AppWindow inherits Window {
     in property <string> window-title: "Tonal";
     in property <length> titlebar-inset: 0px;
     callback start-drag();
     title: root.window-title;
-    icon: @image-url("icon.png");
+    /// December: the Christmas icon (src/app/season.rs).
+    in property <bool> festive;
+    icon: root.festive ? @image-url("icon-christmas.png") : @image-url("icon.png");
     preferred-width: 1240px;
     preferred-height: 780px;
     min-width: root.mini ? 340px : 940px;
@@ -41,13 +47,98 @@ export component AppWindow inherits Window {
     in property <[LyricRow]> lyrics;
     in property <int> lyric-index: -1;
     in property <int> queue-current: -1;
+    /// Some songs still to come were picked by autoplay; the queue offers to refresh them.
+    in property <bool> queue-has-auto;
     in-out property <string> query;
     in-out property <string> page: "Home";
     in property <string> heading: "Home";
     in-out property <string> status;
+    in property <[Notice]> notices;
+    /// The margin round the window and between its floating panels.
+    out property <length> gap: 10px;
+    /// "Good morning" and so on, by the clock (src/app/mod.rs).
+    in property <string> greeting: "Welcome back";
+    /// The menus go in the system's menu bar (macOS, Windows); elsewhere Slint would
+    /// draw them inside the window, so they're left out.
+    in property <bool> native-menu;
+    /// Where the floating panels are, for the frosted glass cut to their shapes.
+    out property <length> frost-sidebar-w: root.mini ? 0px : root.slim ? 68px : 232px;
+    out property <length> frost-bar-x: bar.x;
+    out property <length> frost-bar-y: bar.y;
+    out property <length> frost-bar-w: bar.width;
+    out property <length> frost-bar-h: bar.height;
+    out property <length> frost-side-w: (root.panel != "" || root.now-panel) && !root.now-open && !root.mini ? root.side-width : 0px;
+    callback frost-reshape();
+    changed frost-sidebar-w => { root.frost-reshape(); }
+    changed frost-bar-y => { root.frost-reshape(); }
+    changed frost-bar-w => { root.frost-reshape(); }
+    changed frost-side-w => { root.frost-reshape(); }
+    in-out property <bool> shortcuts-open;
+    /// Slint reports Command as control on a Mac, so the shortcuts sheet says Cmd there.
+    in property <bool> mac;
+
+    if root.native-menu: MenuBar {
+        Menu {
+            title: "Tonal";
+            MenuItem { title: "About Tonal"; activated => { root.go-page("Settings"); } }
+            MenuItem { title: "Check for Updates…"; activated => { root.command("update"); } }
+            MenuSeparator { }
+            MenuItem { title: "Settings…"; activated => { root.go-page("Settings"); } }
+            MenuItem { title: "Themes"; activated => { root.go-page("Themes"); } }
+        }
+        Menu {
+            title: "Playback";
+            MenuItem { title: "Play / Pause"; activated => { root.command("toggle"); } }
+            MenuItem { title: "Next"; activated => { root.command("next"); } }
+            MenuItem { title: "Previous"; activated => { root.command("previous"); } }
+            MenuSeparator { }
+            MenuItem { title: "Like"; activated => { root.command("like"); } }
+            MenuItem { title: "Shuffle"; activated => { root.command("shuffle"); } }
+            MenuItem { title: "Repeat"; activated => { root.command("repeat"); } }
+            MenuItem { title: "Refresh Autoplay"; activated => { root.command("autoplay-refresh"); } }
+        }
+        Menu {
+            title: "View";
+            MenuItem { title: "Home"; activated => { root.go-page("Home"); } }
+            MenuItem { title: "Search"; activated => { root.go-page("Search"); root.focus-search(); } }
+            MenuItem { title: "Liked Songs"; activated => { root.go-page("Liked songs"); } }
+            MenuSeparator { }
+            MenuItem { title: "Now Playing"; activated => { root.command("now"); } }
+            MenuItem { title: "Queue"; activated => { root.command("queue"); } }
+            MenuItem { title: "Lyrics"; activated => { root.command("lyrics"); } }
+            MenuItem { title: "Equalizer"; activated => { root.command("eq"); } }
+            MenuItem { title: "Mini Player"; activated => { root.command("mini"); } }
+            MenuSeparator { }
+            MenuItem { title: "Keyboard Shortcuts"; activated => { root.shortcuts-open = true; } }
+        }
+    }
+    /// The now playing panel beside the page: on wide windows, while a song is on
+    /// and no other panel is open.
+    in property <image> now-panel-art;
+    // Set on resize rather than bound to the width, which the panel itself affects.
+    private property <bool> panel-room;
+    private property <bool> now-panel: root.panel-room && root.panel == "" && !root.now-open && root.now-id != "";
+    private property <length> side-width: root.panel != "" ? 320px : 300px;
+    /// Search: YouTube Music's suggestions while typing, your recent searches, and
+    /// the artists and albums above the songs.
+    in property <[string]> suggestions;
+    in property <[string]> recent-searches;
+    in property <[CardRow]> search-top;
+    callback suggest(string);
+    callback forget-search(int);
+    // Where the search box is, so the suggestions can hang under it.
+    private property <length> search-x;
+    private property <length> search-y;
+    private property <length> search-w;
+    /// The Classic look's album backdrop (src/artwork.rs `ambient`).
+    in property <image> ambient;
+    in property <bool> ambient-on: true;
+    callback notice-action(int, string);
     in property <bool> loading;
     in property <bool> playlist-view;
     in property <bool> playlist-themed;
+    /// Shuffling a playlist mixes in a suggestion for about every four of its songs.
+    in property <bool> smart-shuffle;
     in property <int> active-playlist: -1;
     in property <string> now-id;
     in property <string> now-title;
@@ -79,6 +170,7 @@ export component AppWindow inherits Window {
     in-out property <string> dialog;
     in-out property <string> dialog-heading;
     in-out property <string> dialog-value;
+    in property <string> dialog-confirm;
     in-out property <int> source;
     in-out property <int> home-tab;
     in-out property <int> search-focus;
@@ -106,7 +198,7 @@ export component AppWindow inherits Window {
     in property <[string]> album-artists;
     in property <image> album-cover;
     in property <[float]> eq-gains;
-    in property <string> eq-preset: "Flat";
+    in property <string> eq-preset: "Original";
     in property <bool> eq-comparing;
     in property <string> eq-backdrop;
     in property <string> eq-fill;
@@ -145,6 +237,8 @@ export component AppWindow inherits Window {
     in property <[CardRow]> top-artists;
     in property <[CardRow]> top-albums;
     in property <[CardRow]> recent-albums;
+    in property <[CardRow]> home-mixes;
+    in property <[CardRow]> new-releases;
     in property <[PaletteItem]> palette-items;
     in-out property <bool> palette-open;
     callback palette-search(string);
@@ -176,20 +270,49 @@ export component AppWindow inherits Window {
     }
 
     function update-wide() {
-        root.slim = root.width - (root.panel != "" ? 320px : 0px) < 900px;
-        root.narrow = root.width - (root.slim ? 128px : 292px) - (root.panel != "" ? 320px : 0px) < 600px;
-        root.wide-list = root.width - (root.slim ? 128px : 292px) - (root.panel != "" ? 320px : 0px) > 760px;
+        root.panel-room = root.width >= 1180px;
+        let side = root.panel != "" ? 320px : root.now-panel ? 300px : 0px;
+        root.slim = root.width - side < 900px;
+        root.narrow = root.width - (root.slim ? 128px : 292px) - side < 600px;
+        root.wide-list = root.width - (root.slim ? 128px : 292px) - side > 760px;
     }
-    changed width => { root.update-wide(); }
+    changed width => {
+        root.update-wide();
+        Menus.window-width = self.width;
+    }
+    // Short windows drop the extras above lists so the songs keep room. Set on
+    // resize rather than bound to the height, which layouts affect.
+    private property <bool> short;
+    private property <bool> tiny;
+    private property <int> panel-lines: 4;
+    private property <bool> short-mixes;
+    private property <bool> roomy;
+    // The sidebar's list fills sooner than the page, so it tightens at a taller size.
+    private property <bool> dense-side;
+    changed height => {
+        root.dense-side = root.height < 780px;
+        Menus.window-height = self.height;
+        root.short = root.height < 700px;
+        root.tiny = root.height < 600px;
+        root.short-mixes = root.height < 640px;
+        root.roomy = root.height >= 900px;
+        root.panel-lines = clamp(floor((root.height - 680px) / 46px), 4, 10);
+    }
     changed panel => { root.update-wide(); }
-    init => { root.update-wide(); }
+    changed now-panel => { root.update-wide(); }
+    init => {
+        root.update-wide();
+        Menus.window-width = self.width;
+        Menus.window-height = self.height;
+    }
 
     callback search(string);
     callback navigate(string);
     callback playlist(int);
     callback play(int);
     callback track-action(int, string);
-    callback menu(int);
+    /// A song's menu opens on a list ("tracks" or "queue").
+    callback menu(string, int) -> TrackMenu;
     callback command(string);
     callback seek(float);
     callback volume-change(float);
@@ -223,6 +346,15 @@ export component AppWindow inherits Window {
         root.search-focus += 1;
     }
 
+    /// Puts `text` on the clipboard. Slint has no clipboard call of its own, but a
+    /// text field can copy its selection on every platform.
+    public function copy-text(text: string) {
+        clipboard.text = text;
+        clipboard.select-all();
+        clipboard.copy();
+        clipboard.text = "";
+    }
+
     private property <string> empty-text: root.page == "Home" ? "Play something and it shows up here"
         : root.page == "Search" ? (root.query == "" ? "Find any song" : root.loading ? "" : "No results")
         : root.page == "Liked songs" ? "No liked songs yet"
@@ -234,6 +366,18 @@ export component AppWindow inherits Window {
         : root.page == "Playlist" ? "Empty playlist"
         : "";
 
+    // Suggestions come quicker than results: a short pause in typing is enough.
+    suggest-pause := Timer {
+        interval: 160ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.suggestions-shown = true;
+            root.suggest(root.query);
+        }
+    }
+    in-out property <bool> suggestions-shown;
+
     debounce := Timer {
         interval: 450ms;
         running: false;
@@ -243,6 +387,11 @@ export component AppWindow inherits Window {
         }
     }
 
+    if !ThemeStudio.on && root.ambient-on: Ambient {
+        width: root.width;
+        height: root.height;
+        source: root.ambient;
+    }
     if ThemeStudio.on: Image {
         x: 0;
         y: 0;
@@ -251,29 +400,23 @@ export component AppWindow inherits Window {
         source: ThemeStudio.image;
         image-fit: fill;
     }
-    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini: Rectangle {
+    // The full now playing view's backdrop, behind the player bar too, so there's
+    // no seam round it.
+    if root.now-open && !root.mini: Rectangle {
+        background: Theme.background.with-alpha(1);
+        Image { width: root.width; height: root.height; source: root.ambient; image-fit: fill; }
+        Rectangle { background: #00000040; }
+    }
+    // Frosted glass behind the floating panels: the scene blurred, with the panels'
+    // rounded shapes cut into the picture itself (src/app/themes.rs `frost_mask`), as
+    // the software renderer clips only to square boxes.
+    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini: Image {
         x: 0;
         y: 0;
-        width: root.slim ? 68px : 232px;
-        height: bar.y;
-        clip: true;
-        Image { x: 0; y: 0; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
-    }
-    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini: Rectangle {
-        x: 0;
-        y: bar.y;
         width: root.width;
-        height: root.height - bar.y;
-        clip: true;
-        Image { x: 0; y: -bar.y; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
-    }
-    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini && root.panel != "" && !root.now-open: Rectangle {
-        x: root.width - 320px;
-        y: 0;
-        width: 320px;
-        height: bar.y;
-        clip: true;
-        Image { x: -parent.x; y: 0; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
+        height: root.height;
+        source: ThemeStudio.frost;
+        image-fit: fill;
     }
     forward-focus: keys;
     keys := FocusScope {
@@ -298,6 +441,10 @@ export component AppWindow inherits Window {
             }
             if (event.modifiers.alt && event.text == Key.RightArrow) {
                 root.nav(1);
+                return accept;
+            }
+            if (!root.typing && event.text == "?") {
+                root.shortcuts-open = true;
                 return accept;
             }
             if (event.text == Key.Escape && ThemeStudio.peek) {
@@ -330,13 +477,17 @@ export component AppWindow inherits Window {
             }
         }
         VerticalLayout {
-            spacing: 0px;
-            padding-top: root.mini ? root.titlebar-inset : 0px;
+            // Floating panels: a margin round the window and gaps between them.
+            spacing: root.mini ? 0px : root.gap;
+            padding: root.mini ? 0px : root.gap;
+            padding-top: root.mini ? 0px : root.gap;
             if !root.mini: HorizontalLayout {
-                spacing: 0px;
+                spacing: root.gap;
                 // Nothing here may push the player bar below the window.
                 min-height: 0px;
                 Sidebar {
+                    floating: true;
+                    dense: root.dense-side;
                     opacity: root.opened || !Motion.on ? 1 : 0;
                     animate opacity { duration: Motion.on ? 380ms : 0ms; easing: Ease.arrive; }
                     top-inset: root.titlebar-inset;
@@ -361,10 +512,13 @@ export component AppWindow inherits Window {
                     }
                 }
                 // Hidden, not removed, under the now playing view so lists keep their place.
+                // Over a scene it's a dark card too, so text never sits on bright scenery.
                 Rectangle {
                     horizontal-stretch: 1;
                     visible: !root.now-open;
                     clip: true;
+                    background: ThemeStudio.on ? #0000006e : transparent;
+                    border-radius: 16px;
                     Reveal {
                     key: root.page + "/" + root.home-tab + "/" + root.local-view + "/" + root.heading;
                     delay: root.opened ? 0ms : 120ms;
@@ -386,6 +540,41 @@ export component AppWindow inherits Window {
                             }
                             if root.playlist-view: VerticalLayout { alignment: center; Button { text: "Play"; icon: Icons.play; primary: true; clicked => { root.play(0); } } }
                             if root.playlist-view: VerticalLayout { alignment: center; IconButton { icon: Icons.shuffle; clicked => { root.command("shuffle-play"); } } }
+                            if root.playlist-view: VerticalLayout {
+                                alignment: center;
+                                smart := Rectangle {
+                                    height: 34px;
+                                    width: smart-row.preferred-width;
+                                    border-radius: self.height / 2;
+                                    // Filled, not outlined: thin outlines break up on curves here.
+                                    background: smart-tap.has-hover ? Theme.hover : root.smart-shuffle ? Theme.accent.with-alpha(0.22) : Theme.surface;
+                                    animate background { duration: 120ms; }
+                                    smart-row := HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 14px;
+                                        spacing: 7px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Icon {
+                                                data: Icons.sparkle;
+                                                width: 15px;
+                                                height: 15px;
+                                                tint: root.smart-shuffle ? Theme.accent : Theme.muted;
+                                            }
+                                        }
+                                        Label {
+                                            text: "Smart shuffle";
+                                            font-size: 12.5px;
+                                            font-weight: 600;
+                                            color: root.smart-shuffle ? Theme.text : Theme.muted;
+                                        }
+                                    }
+                                    smart-tap := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.command("smart-shuffle"); }
+                                    }
+                                }
+                            }
                             if root.playlist-view: VerticalLayout {
                                 alignment: center;
                                 IconButton {
@@ -436,13 +625,24 @@ export component AppWindow inherits Window {
                         }
                         if root.page == "Search": HorizontalLayout {
                             spacing: 12px;
-                            TextField {
+                            search-field := TextField {
                                 in property <int> request: root.search-focus;
                                 changed request => { self.focus(); }
                                 changed focused => { root.typing = self.focused; }
-                                init => { self.focus(); }
+                                init => {
+                                    self.focus();
+                                    root.search-x = self.absolute-position.x;
+                                    root.search-y = self.absolute-position.y + self.height;
+                                    root.search-w = self.width;
+                                }
+                                changed width => {
+                                    root.search-x = self.absolute-position.x;
+                                    root.search-y = self.absolute-position.y + self.height;
+                                    root.search-w = self.width;
+                                }
                                 max-width: 560px;
-                                min-width: 160px;
+                                min-width: 220px;
+                                horizontal-stretch: 3;
                                 height: 44px;
                                 radius: 22px;
                                 icon: Icons.search;
@@ -451,10 +651,14 @@ export component AppWindow inherits Window {
                                 edited => {
                                     debounce.running = false;
                                     debounce.running = true;
+                                    suggest-pause.running = false;
+                                    suggest-pause.running = true;
                                 }
                                 accepted(text) => {
                                     debounce.running = false;
+                                    suggest-pause.running = false;
                                     root.search(text);
+                                    root.suggestions-shown = false;
                                 }
                             }
                             if !root.narrow: VerticalLayout {
@@ -478,6 +682,11 @@ export component AppWindow inherits Window {
                                     if root.query != "" { root.search(root.query); }
                                 }
                             }
+                        }
+                        if root.page == "Home": Label {
+                            text: root.greeting;
+                            font-size: 28px;
+                            font-weight: 750;
                         }
                         if root.page == "Home": HorizontalLayout {
                             spacing: 12px;
@@ -519,7 +728,7 @@ export component AppWindow inherits Window {
                             action(a) => { root.artist-action(a); }
                             play(i) => { root.play(i); }
                             like(i) => { root.track-action(i, "Like / Unlike"); }
-                            open-menu(i) => { root.menu(i); }
+                            open-menu(i) => { return root.menu("tracks", i); }
                             menu-action(a) => { root.menu-action(a); }
                             add-playlist(id) => { root.add-playlist(id); }
                             artist(i, w) => { root.open-artist("tracks", i, w); }
@@ -528,6 +737,7 @@ export component AppWindow inherits Window {
                         }
                         if root.page == "Album": AlbumView {
                             vertical-stretch: 1;
+                            compact: root.short;
                             title: root.album-title;
                             kind: root.album-kind;
                             meta: root.album-meta;
@@ -542,46 +752,137 @@ export component AppWindow inherits Window {
                             open-artist(i) => { root.open-artist("album", -1, i); }
                             play(i) => { root.play(i); }
                             like(i) => { root.track-action(i, "Like / Unlike"); }
-                            open-menu(i) => { root.menu(i); }
+                            open-menu(i) => { return root.menu("tracks", i); }
                             menu-action(a) => { root.menu-action(a); }
                             add-playlist(id) => { root.add-playlist(id); }
                             artist(i, w) => { root.open-artist("tracks", i, w); }
                         }
-                        if root.page == "Home" && root.home-tab == 0: VerticalLayout {
-                            spacing: 14px;
+                        if root.page == "Search" && root.query == "" && root.recent-searches.length > 0: VerticalLayout {
+                            spacing: 2px;
                             HorizontalLayout {
-                                spacing: 10px;
-                                MixTile {
-                                    title: "On repeat";
-                                    subtitle: "What you can't stop playing";
-                                    icon: Icons.repeat;
-                                    tint: #ff6b6b;
-                                    clicked => { root.go-page("On repeat"); }
+                                height: 40px;
+                                Label { text: "Recent searches"; font-size: 16px; font-weight: 650; vertical-alignment: center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                VerticalLayout { alignment: center; Button { text: "Clear"; clicked => { root.forget-search(-1); } } }
+                            }
+                            for q[i] in root.recent-searches: Rectangle {
+                                height: 40px;
+                                border-radius: Theme.radius-m;
+                                background: recent-tap.has-hover ? Theme.surface : transparent;
+                                animate background { duration: 120ms; }
+                                recent-tap := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.query = q;
+                                        root.search(q);
+                                    }
                                 }
-                                MixTile {
-                                    title: "Rediscover";
-                                    subtitle: "Favourites you haven't heard lately";
-                                    icon: Icons.sparkle;
-                                    tint: #8b7bff;
-                                    clicked => { root.go-page("Rediscover"); }
-                                }
-                                if !root.narrow: MixTile {
-                                    title: "Recently added";
-                                    subtitle: "New in your library";
-                                    icon: Icons.list-plus;
-                                    tint: #2ec4b6;
-                                    clicked => { root.go-page("Recently added"); }
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 4px;
+                                    spacing: 12px;
+                                    VerticalLayout { alignment: center; Icon { data: Icons.search; width: 15px; height: 15px; tint: Theme.muted; } }
+                                    Label { text: q; font-size: 13.5px; vertical-alignment: center; horizontal-stretch: 1; }
+                                    if recent-tap.has-hover: VerticalLayout {
+                                        alignment: center;
+                                        IconButton { icon: Icons.close; size: 26px; icon-size: 14px; clicked => { root.forget-search(i); } }
+                                    }
                                 }
                             }
-                            if root.recent-albums.length > 0: CardGrid {
-                                heading: "Jump back in";
-                                cards: root.recent-albums;
-                                max-rows: 1;
-                                min-card: 150px;
-                                open(i) => { root.open-card("recent-album", i); }
-                            }
-                            Label { text: "Recently played"; font-size: 16px; font-weight: 650; }
                         }
+                        if root.page == "Search" && root.query != "" && root.search-top.length > 0 && !root.tiny: VerticalLayout {
+                            vertical-stretch: 0;
+                            spacing: 6px;
+                            CardGrid {
+                                heading: "Top results";
+                                cards: root.search-top;
+                                max-rows: 1;
+                                min-card: 140px;
+                                kind: "search-top";
+                                open(i) => { root.open-card("search-top", i); }
+                            }
+                            Label { text: "Songs"; font-size: 16px; font-weight: 650; }
+                        }
+                        // Rows above the songs, each only when the window is tall enough for it,
+                        // so the songs always keep room and nothing scrolls inside the page.
+                        if root.page == "Home" && root.home-tab == 0: VerticalLayout {
+                            vertical-stretch: 0;
+                            VerticalLayout {
+                                spacing: 14px;
+                                // Short windows: the extras step aside (they're in the sidebar too).
+                                if !root.tiny: HorizontalLayout {
+                                    spacing: 10px;
+                                    MixTile {
+                                        title: "On repeat";
+                                        subtitle: "What you can't stop playing";
+                                        icon: Icons.repeat;
+                                        tint: #ff6b6b;
+                                        clicked => { root.go-page("On repeat"); }
+                                    }
+                                    MixTile {
+                                        title: "Rediscover";
+                                        subtitle: "Favourites you haven't heard lately";
+                                        icon: Icons.sparkle;
+                                        tint: #8b7bff;
+                                        clicked => { root.go-page("Rediscover"); }
+                                    }
+                                    if !root.narrow: MixTile {
+                                        title: "Recently added";
+                                        subtitle: "New in your library";
+                                        icon: Icons.list-plus;
+                                        tint: #2ec4b6;
+                                        clicked => { root.go-page("Recently added"); }
+                                    }
+                                }
+                                if root.home-mixes.length > 0 && !root.short-mixes: VerticalLayout {
+                                    vertical-stretch: 0;
+                                    spacing: 8px;
+                                    Label { text: "Made for you"; font-size: 16px; font-weight: 650; }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        // As many as fit a line without cutting names short; `slim` and `wide-list`
+                                        // follow the width, but aren't bound to it.
+                                        for i in min(root.home-mixes.length, root.wide-list && !root.slim ? 4 : 2): MixCard {
+                                            horizontal-stretch: 1;
+                                            card: root.home-mixes[i];
+                                            clicked => { root.open-card("mix", i); }
+                                        }
+                                    }
+                                }
+                                // Side by side, so a second row of covers doesn't push the songs off a short window.
+                                // Placed by hand: in a layout, a grid's width would depend on its own columns.
+                                if root.roomy: covers := Rectangle {
+                                    vertical-stretch: 0;
+                                    private property <bool> both: root.recent-albums.length > 0 && root.new-releases.length > 0;
+                                    // The same 10px gap as the mix cards above, so the columns line up.
+                                    private property <length> half: (self.width - 10px) / 2;
+                                    height: max(jump.preferred-height, fresh.preferred-height);
+                                    jump := CardGrid {
+                                        x: 0;
+                                        y: 0;
+                                        width: root.recent-albums.length == 0 ? 0 : covers.both ? covers.half : covers.width;
+                                        heading: "Jump back in";
+                                        kind: "recent-album";
+                                        cards: root.recent-albums;
+                                        max-rows: 1;
+                                        min-card: covers.both ? 130px : 150px;
+                                        open(i) => { root.open-card("recent-album", i); }
+                                    }
+                                    fresh := CardGrid {
+                                        x: covers.width - self.width;
+                                        y: 0;
+                                        width: root.new-releases.length == 0 ? 0 : covers.both ? covers.half : covers.width;
+                                        heading: "New from your artists";
+                                        kind: "new-release";
+                                        cards: root.new-releases;
+                                        max-rows: 1;
+                                        min-card: 130px;
+                                        open(i) => { root.open-card("new-release", i); }
+                                    }
+                                }
+                            }
+                        }
+                        if root.page == "Home" && root.home-tab == 0: Label { text: "Recently played"; font-size: 16px; font-weight: 650; }
                         if root.page == "Home" && root.home-tab == 2: StatsView {
                             vertical-stretch: 1;
                             min-height: 120px;
@@ -609,7 +910,7 @@ export component AppWindow inherits Window {
                             empty-text: root.empty-text;
                             play(i) => { root.play(i); }
                             like(i) => { root.track-action(i, "Like / Unlike"); }
-                            open-menu(i) => { root.menu(i); }
+                            open-menu(i) => { return root.menu("tracks", i); }
                             menu-action(a) => { root.menu-action(a); }
                             add-playlist(id) => { root.add-playlist(id); }
                             artist(i, w) => { root.open-artist("tracks", i, w); }
@@ -639,12 +940,29 @@ export component AppWindow inherits Window {
                     }
                     }
                 }
+                if root.now-panel: NowPanel {
+                    width: root.side-width;
+                    lines: root.panel-lines;
+                    art: root.now-panel-art.width > 0 ? root.now-panel-art : root.now-art;
+                    title: root.now-title;
+                    artist: root.now-artist;
+                    liked: root.now-liked;
+                    lyrics: root.lyrics;
+                    lyric-index: root.lyric-index;
+                    queue: root.queue;
+                    queue-current: root.queue-current;
+                    open-now => { root.command("now"); }
+                    like => { root.command("like"); }
+                    open-lyrics => { root.panel = "lyrics"; }
+                    open-queue => { root.panel = "queue"; }
+                    jump(i) => { root.queue-action(i, "jump"); }
+                }
                 if root.panel != "": Rectangle {
                     width: 320px;
                     visible: !root.now-open;
                     background: Theme.panel;
+                    border-radius: 16px;
                     clip: true;
-                    Rectangle { x: 0; width: 1px; background: Theme.border; }
                     Reveal {
                     key: root.panel;
                     shift-x: 18px;
@@ -682,6 +1000,10 @@ export component AppWindow inherits Window {
                                     }
                                 }
                             }
+                            if root.panel == "queue" && root.queue-has-auto: VerticalLayout {
+                                alignment: center;
+                                IconButton { icon: Icons.sparkle; size: 30px; icon-size: 16px; clicked => { root.command("autoplay-refresh"); } }
+                            }
                             if root.panel == "queue" && root.queue.length > 0: VerticalLayout {
                                 alignment: center;
                                 IconButton { icon: Icons.trash; size: 30px; icon-size: 16px; clicked => { root.command("clear-queue"); } }
@@ -696,15 +1018,21 @@ export component AppWindow inherits Window {
                             min-height: 80px;
                             compact: true;
                             tracks: root.queue;
+                            playlists: root.playlists;
                             current: root.queue-current;
                             empty-text: "Queue is empty";
                             play(i) => { root.queue-action(i, "jump"); }
                             remove(i) => { root.queue-action(i, "remove"); }
                             reorder(i, d) => { root.queue-move(i, d); }
+                            open-menu(i) => { return root.menu("queue", i); }
+                            menu-action(a) => { root.menu-action(a); }
+                            add-playlist(id) => { root.add-playlist(id); }
                             artist(i, w) => { root.open-artist("queue", i, w); }
+                            album(i) => { root.open-album("queue", i); }
                         }
                         if root.panel == "eq": EqPanel {
                             padding-left: 8px;
+                            compact: root.short;
                             accent: root.wave-accent;
                             init => {
                                 root.eq-width = self.graph-width;
@@ -712,6 +1040,11 @@ export component AppWindow inherits Window {
                                 root.eq-resized();
                             }
                             changed graph-width => {
+                                root.eq-width = self.graph-width;
+                                root.eq-height = self.graph-height;
+                                root.eq-resized();
+                            }
+                            changed graph-height => {
                                 root.eq-width = self.graph-width;
                                 root.eq-height = self.graph-height;
                                 root.eq-resized();
@@ -764,6 +1097,8 @@ export component AppWindow inherits Window {
                 }
             }
             bar := PlayerBar {
+                floating: true;
+                top-inset: root.mini ? root.titlebar-inset : 0px;
                 opacity: root.opened || !Motion.on ? 1 : 0;
                 animate opacity { duration: Motion.on ? 420ms : 0ms; delay: Motion.on ? 200ms : 0ms; easing: Ease.arrive; }
                 vertical-stretch: root.mini ? 1 : 0;
@@ -805,10 +1140,12 @@ export component AppWindow inherits Window {
         }
 
         if root.now-open && !root.mini: NowPlayingView {
-            x: root.slim ? 68px : 232px;
+            x: 0;
             y: 0;
-            width: root.width - self.x;
-            height: root.height - bar.height;
+            width: root.width;
+            height: bar.y - root.gap;
+            backdrop: root.ambient;
+            top-inset: root.titlebar-inset;
             init => {
                 root.stage-width = self.width;
                 root.stage-height = self.stage-height;
@@ -883,6 +1220,51 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.page == "Search" && root.typing && root.suggestions-shown && root.query != "" && root.suggestions.length > 0 && !root.mini: Rectangle {
+        x: root.search-x;
+        y: root.search-y + 6px;
+        width: root.search-w;
+        height: suggest-list.preferred-height;
+        border-radius: Theme.radius-l;
+        background: Theme.popup;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: #00000080;
+        suggest-list := VerticalLayout {
+            padding: 6px;
+            for s[i] in root.suggestions: Rectangle {
+                height: 36px;
+                border-radius: Theme.radius-m;
+                background: suggest-tap.has-hover ? Theme.hover : transparent;
+                suggest-tap := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.query = s;
+                        root.suggestions-shown = false;
+                        root.search(s);
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    spacing: 12px;
+                    VerticalLayout { alignment: center; Icon { data: Icons.search; width: 14px; height: 14px; tint: Theme.faint; } }
+                    Label { text: s; font-size: 13.5px; vertical-alignment: center; }
+                }
+            }
+        }
+    }
+
+    if !root.mini: Notices {
+        width: min(360px, root.width - 48px);
+        x: root.width - self.width - root.gap;
+        y: root.titlebar-inset + 20px;
+        // Clear of the status toast while one shows.
+        height: root.height - 96px - 16px - (root.status != "" ? 46px : 0px) - self.y;
+        animate height { duration: Motion.on ? 260ms : 0ms; easing: Ease.arrive; }
+        notices: root.notices;
+        act(id, which) => { root.notice-action(id, which); }
+    }
+
     if root.palette-open && !root.mini: Palette {
         width: root.width;
         height: root.height;
@@ -897,10 +1279,21 @@ export component AppWindow inherits Window {
         }
     }
 
+    if root.shortcuts-open && !root.mini: ShortcutsSheet {
+        width: root.width;
+        height: root.height;
+        mac: root.mac;
+        dismiss => {
+            root.shortcuts-open = false;
+            keys.focus();
+        }
+    }
+
     if root.dialog != "": Dialog {
         kind: root.dialog;
         heading: root.dialog-heading;
         value <=> root.dialog-value;
+        confirm: root.dialog-confirm;
         dismiss => { root.dialog = ""; }
         submit(v) => { root.dialog-submit(v); }
     }
@@ -927,5 +1320,13 @@ export component AppWindow inherits Window {
             background: #00000080;
             hint := Label { text: "Click anywhere or press Esc to come back"; font-size: 12px; color: #ffffffd0; }
         }
+    }
+
+    // Off screen and never focused: only `copy-text` uses it.
+    clipboard := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        enabled: false;
     }
 }

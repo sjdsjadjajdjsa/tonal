@@ -12,6 +12,49 @@ export struct TrackRow {
     liked: bool,
     art: image,
     artists: [string],
+    /// Added by autoplay (src/app/autoplay.rs).
+    auto: bool,
+}
+
+/// What a song's menu offers beyond the usual, filled in by the app as it opens.
+export struct TrackMenu {
+    /// The song has a web page to copy.
+    link: bool,
+    /// "Show in Finder" or "Show in folder" when the song is a file on disk, else empty.
+    file: string,
+}
+
+/// The same for an album or artist card. One grid can hold both, as search's top results do.
+export struct CardMenu {
+    artist: bool,
+    link: bool,
+}
+
+/// Right-click menus' link to the app (src/app/menus.rs).
+export global Menus {
+    /// The window's size, so menus open away from its edges.
+    in-out property <length> window-width;
+    in-out property <length> window-height;
+    callback card-opened(string, int) -> CardMenu;
+    callback card-action(string, int, string);
+    /// Opens a menu without a click, for screenshots (src/app/debug.rs): the list
+    /// ("tracks", "queue" or a card grid's kind), the row and where, in window
+    /// coordinates; a negative x or y picks a spot on the list. Bumping the serial opens it.
+    in property <string> debug-list;
+    in property <int> debug-index;
+    in property <length> debug-x;
+    in property <length> debug-y;
+    in property <int> debug-serial;
+
+    /// Where a menu `size` big opens for a pointer at `at`, both in window coordinates:
+    /// right of and below the pointer, or flipped left or up when that runs off the window.
+    /// Slint still slides it back inside if neither way fits.
+    pure public function place-x(at: length, size: length) -> length {
+        return at + size > root.window-width - 6px && at - size >= 6px ? at - size : at;
+    }
+    pure public function place-y(at: length, size: length) -> length {
+        return at + size > root.window-height - 6px && at - size >= 6px ? at - size : at;
+    }
 }
 
 export component Artwork inherits Rectangle {
@@ -125,7 +168,7 @@ component TrackItem inherits Rectangle {
     row := TouchArea {
         double-clicked => { root.play(); }
         pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right && !root.compact {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
@@ -165,11 +208,24 @@ component TrackItem inherits Rectangle {
                 preferred-width: 0px;
                 alignment: center;
                 spacing: 3px;
-                Label {
-                    text: root.track.title;
-                    font-size: 13.5px;
-                    font-weight: 600;
-                    color: root.playing ? Theme.accent : Theme.text;
+                HorizontalLayout {
+                    spacing: 5px;
+                    if root.track.auto: VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            width: 11px;
+                            height: 11px;
+                            data: Icons.sparkle;
+                            filled: true;
+                            tint: Theme.muted;
+                        }
+                    }
+                    Label {
+                        text: root.track.title;
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        color: root.playing ? Theme.accent : Theme.text;
+                    }
                 }
                 artist-link := LinkText {
                     text: root.track.artist;
@@ -285,16 +341,25 @@ export component TrackList inherits Rectangle {
     in property <bool> loading;
     callback play(int);
     callback like(int);
-    callback open-menu(int);
+    callback open-menu(int) -> TrackMenu;
     callback menu-action(string);
     callback add-playlist(int);
     callback reorder(int, int);
     callback remove(int);
     callback artist(int, int);
     callback album(int);
+    /// Where the pointer was, relative to the list.
     private property <length> menu-x;
     private property <length> menu-y;
     private property <int> menu-index: -1;
+    private property <TrackMenu> menu-info;
+    private property <bool> menu-album: !root.album-view && root.menu-index >= 0 && root.menu-index < root.tracks.length && root.tracks[root.menu-index].album != "";
+    /// The menu's height, added up from what it shows: the popup is placed before it is
+    /// laid out, and a menu near the bottom needs it to open upwards.
+    private property <length> menu-height: 8px
+        + 34px * (7 + (root.menu-album ? 1 : 0) + (root.compact ? 1 : 0) + (root.menu-info.link ? 1 : 0) + (root.menu-info.file != "" ? 1 : 0) + (root.playlist-view ? 3 : 0) + root.playlists.length)
+        + 9px * (2 + (root.menu-info.link || root.menu-info.file != "" ? 1 : 0) + (root.playlist-view ? 1 : 0) + (root.playlists.length > 0 ? 1 : 0))
+        + (root.playlists.length > 0 ? 26px : 0px);
     private property <int> chooser-index: -1;
     private property <string> chooser-id;
     private property <[string]> chooser-names;
@@ -303,10 +368,20 @@ export component TrackList inherits Rectangle {
 
     function show-menu(index: int, x: length, y: length) {
         root.menu-index = index;
-        root.menu-x = min(x - root.absolute-position.x, root.width - 232px);
+        root.menu-x = x - root.absolute-position.x;
         root.menu-y = y - root.absolute-position.y;
-        root.open-menu(index);
+        root.menu-info = root.open-menu(index);
         menu.show();
+    }
+
+    private property <int> debug-serial: Menus.debug-serial;
+    changed debug-serial => {
+        if Menus.debug-list == (root.compact ? "queue" : "tracks") && Menus.debug-index < root.tracks.length {
+            root.show-menu(
+                Menus.debug-index,
+                Menus.debug-x >= 0 ? Menus.debug-x : root.absolute-position.x + root.width / 2,
+                Menus.debug-y >= 0 ? Menus.debug-y : root.absolute-position.y + 28px + Menus.debug-index * 56px);
+        }
     }
 
     function show-artist(index: int, x: length, y: length) {
@@ -407,8 +482,8 @@ export component TrackList inherits Rectangle {
     }
 
     menu := PopupWindow {
-        x: root.menu-x;
-        y: root.menu-y;
+        x: Menus.place-x(root.absolute-position.x + root.menu-x, 230px) - root.absolute-position.x;
+        y: Menus.place-y(root.absolute-position.y + root.menu-y, root.menu-height) - root.absolute-position.y;
         width: 230px;
         Rectangle {
             background: Theme.popup;
@@ -424,7 +499,7 @@ export component TrackList inherits Rectangle {
                 MenuItem { icon: Icons.radio; text: "Start radio"; clicked => { root.menu-action("Start radio"); } }
                 MenuDivider { }
                 MenuItem { icon: Icons.artist; text: "Go to artist"; clicked => { root.show-artist(root.menu-index, root.absolute-position.x + root.menu-x, root.absolute-position.y + root.menu-y); } }
-                if !root.album-view && root.menu-index >= 0 && root.menu-index < root.tracks.length && root.tracks[root.menu-index].album != "": MenuItem { icon: Icons.album; text: "Go to album"; clicked => { root.album(root.menu-index); } }
+                if root.menu-album: MenuItem { icon: Icons.album; text: "Go to album"; clicked => { root.album(root.menu-index); } }
                 MenuDivider { }
                 MenuItem {
                     icon: Icons.heart;
@@ -433,6 +508,10 @@ export component TrackList inherits Rectangle {
                 }
                 if !root.download-view: MenuItem { icon: Icons.download; text: "Download"; clicked => { root.menu-action("Download"); } }
                 if root.download-view: MenuItem { icon: Icons.trash; text: "Remove download"; danger: true; clicked => { root.menu-action("Remove download"); } }
+                if root.compact: MenuItem { icon: Icons.close; text: "Remove from queue"; clicked => { root.menu-action("Remove from queue"); } }
+                if root.menu-info.link || root.menu-info.file != "": MenuDivider { }
+                if root.menu-info.link: MenuItem { icon: Icons.link; text: "Copy link"; clicked => { root.menu-action("Copy link"); } }
+                if root.menu-info.file != "": MenuItem { icon: Icons.folder; text: root.menu-info.file; clicked => { root.menu-action("Show in folder"); } }
                 if root.playlist-view: MenuDivider { }
                 if root.playlist-view: MenuItem { icon: Icons.up; text: "Move up"; clicked => { root.menu-action("Move up in playlist"); } }
                 if root.playlist-view: MenuItem { icon: Icons.down; text: "Move down"; clicked => { root.menu-action("Move down in playlist"); } }
