@@ -265,9 +265,9 @@ export component EqPanel inherits VerticalLayout {
         }
     }
 
+    // Square: the curve's fill runs to the edges, and the renderer can't round it.
     graph := Rectangle {
         height: 176px;
-        border-radius: Theme.radius-l;
         background: Theme.text.with-alpha(0.025);
         clip: true;
 

@@ -235,7 +235,13 @@ pub fn reshape_frost(w: &AppWindow) {
     // Panels in frost pixels: x, y, width, height and corner radius.
     let bar_y = w.get_frost_bar_y();
     let mut panels = vec![(gap, gap, w.get_frost_sidebar_w(), bar_y - gap * 2.0, 16.0)];
-    panels.push((w.get_frost_bar_x(), bar_y, w.get_frost_bar_w(), w.get_frost_bar_h(), 22.0));
+    panels.push((
+        w.get_frost_bar_x(),
+        bar_y,
+        w.get_frost_bar_w(),
+        w.get_frost_bar_h(),
+        22.0,
+    ));
     let side = w.get_frost_side_w();
     if side > 0.0 {
         panels.push((width - gap - side, gap, side, bar_y - gap * 2.0, 16.0));
@@ -255,8 +261,18 @@ pub fn reshape_frost(w: &AppWindow) {
         if m.0 != key {
             *m = (key, frost_mask(fw, fh, &panels));
         }
-        for ((o, p), a) in out.make_mut_slice().iter_mut().zip(frost.as_slice()).zip(&m.1) {
-            *o = slint::Rgba8Pixel { r: p.r, g: p.g, b: p.b, a: *a };
+        for ((o, p), a) in out
+            .make_mut_slice()
+            .iter_mut()
+            .zip(frost.as_slice())
+            .zip(&m.1)
+        {
+            *o = slint::Rgba8Pixel {
+                r: p.r,
+                g: p.g,
+                b: p.b,
+                a: *a,
+            };
         }
     });
     w.global::<ThemeStudio>().set_frost(Image::from_rgba8(out));
@@ -268,7 +284,10 @@ fn frost_mask(w: usize, h: usize, panels: &[[f32; 5]]) -> Vec<u8> {
     for &[px, py, pw, ph, r] in panels {
         let r = r.min(pw / 2.0).min(ph / 2.0);
         let (x0, y0) = (px.floor().max(0.0) as usize, py.floor().max(0.0) as usize);
-        let (x1, y1) = (((px + pw).ceil() as usize).min(w), ((py + ph).ceil() as usize).min(h));
+        let (x1, y1) = (
+            ((px + pw).ceil() as usize).min(w),
+            ((py + ph).ceil() as usize).min(h),
+        );
         for y in y0..y1 {
             for x in x0..x1 {
                 let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -634,12 +653,42 @@ fn from_hsv(h: f32, s: f32, v: f32) -> u32 {
 }
 
 /// The still of a picture look, for the editor.
+/// The picture behind a "Your own" theme as its thumbnail: cropped to the 16:10 box
+/// it shows in, with the box's rounded corners in its pixels, as the software
+/// renderer can't clip an image to rounded corners.
 fn media_thumb(name: &str) -> Image {
-    media::poster(name).map_or_else(Image::default, |p| {
-        Image::from_rgb8(slint::SharedPixelBuffer::clone_from_slice(
-            &p.px, p.w as u32, p.h as u32,
-        ))
-    })
+    const W: usize = 224;
+    const H: usize = 140;
+    /// Theme.radius-m (10px) on the 96px-wide box, at this size.
+    const R: f32 = 10.0 * W as f32 / 96.0;
+    let Some(p) = media::poster(name) else {
+        return Image::default();
+    };
+    let (pw, ph) = (p.w.max(1), p.h.max(1));
+    let scale = (W as f32 / pw as f32).max(H as f32 / ph as f32);
+    let (ox, oy) = (
+        (pw as f32 * scale - W as f32) / 2.0,
+        (ph as f32 * scale - H as f32) / 2.0,
+    );
+    let mut out = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(W as u32, H as u32);
+    for (i, px) in out.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i % W, i / W);
+        let sx = (((x as f32 + 0.5 + ox) / scale) as usize).min(pw - 1);
+        let sy = (((y as f32 + 0.5 + oy) / scale) as usize).min(ph - 1);
+        let at = (sy * pw + sx) * 3;
+        // Distance past the rounded corner, for a soft edge a pixel wide.
+        let cx = (x as f32 + 0.5 - W as f32 / 2.0).abs() - (W as f32 / 2.0 - R);
+        let cy = (y as f32 + 0.5 - H as f32 / 2.0).abs() - (H as f32 / 2.0 - R);
+        let past = cx.max(0.0).hypot(cy.max(0.0)) - R;
+        let a = (0.5 - past).clamp(0.0, 1.0);
+        *px = slint::Rgba8Pixel {
+            r: p.px[at],
+            g: p.px[at + 1],
+            b: p.px[at + 2],
+            a: (a * 255.0) as u8,
+        };
+    }
+    Image::from_rgba8(out)
 }
 /// Refreshes which card is active, keeping the pictures already in the model.
 fn mark(model: ModelRc<ThemeCard>, looks: &[Preset], current: &Preset) {

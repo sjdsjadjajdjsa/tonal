@@ -276,7 +276,10 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
     // "1240x780": the window at that size, for checking layouts.
     if let Some((w, h)) = std::env::var("TONAL_DEBUG_SIZE")
         .ok()
-        .and_then(|v| v.split_once('x').map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>())))
+        .and_then(|v| {
+            v.split_once('x')
+                .map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>()))
+        })
         .and_then(|(w, h)| Some((w.ok()?, h.ok()?)))
     {
         window.window().set_size(slint::LogicalSize::new(w, h));

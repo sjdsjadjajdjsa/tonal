@@ -270,6 +270,16 @@ export component AppWindow inherits Window {
         root.wide-list = root.width - (root.slim ? 128px : 292px) - side > 760px;
     }
     changed width => { root.update-wide(); }
+    // Short windows drop the extras above lists so the songs keep room. Set on
+    // resize rather than bound to the height, which layouts affect.
+    private property <bool> short;
+    private property <bool> tiny;
+    private property <int> panel-lines: 4;
+    changed height => {
+        root.short = root.height < 700px;
+        root.tiny = root.height < 600px;
+        root.panel-lines = clamp(floor((root.height - 680px) / 46px), 4, 10);
+    }
     changed panel => { root.update-wide(); }
     changed now-panel => { root.update-wide(); }
     init => { root.update-wide(); }
@@ -358,6 +368,13 @@ export component AppWindow inherits Window {
         source: ThemeStudio.image;
         image-fit: fill;
     }
+    // The full now playing view's backdrop, behind the player bar too, so there's
+    // no seam round it.
+    if root.now-open && !root.mini: Rectangle {
+        background: Theme.background;
+        Image { width: root.width; height: root.height; source: root.ambient; image-fit: fill; }
+        Rectangle { background: #00000040; }
+    }
     // Frosted glass behind the floating panels: the scene blurred, with the panels'
     // rounded shapes cut into the picture itself (src/app/themes.rs `frost_mask`), as
     // the software renderer clips only to square boxes.
@@ -427,7 +444,7 @@ export component AppWindow inherits Window {
             // Floating panels: a margin round the window and gaps between them.
             spacing: root.mini ? 0px : root.gap;
             padding: root.mini ? 0px : root.gap;
-            padding-top: root.mini ? root.titlebar-inset : root.gap;
+            padding-top: root.mini ? 0px : root.gap;
             if !root.mini: HorizontalLayout {
                 spacing: root.gap;
                 // Nothing here may push the player bar below the window.
@@ -458,10 +475,15 @@ export component AppWindow inherits Window {
                     }
                 }
                 // Hidden, not removed, under the now playing view so lists keep their place.
+                // Over a scene it's a dark card too, so text never sits on bright scenery.
                 Rectangle {
                     horizontal-stretch: 1;
                     visible: !root.now-open;
                     clip: true;
+                    background: ThemeStudio.on ? #00000057 : transparent;
+                    border-radius: 16px;
+                    border-width: ThemeStudio.on ? 1px : 0px;
+                    border-color: Theme.border;
                     Reveal {
                     key: root.page + "/" + root.home-tab + "/" + root.local-view + "/" + root.heading;
                     delay: root.opened ? 0ms : 120ms;
@@ -549,7 +571,8 @@ export component AppWindow inherits Window {
                                     root.search-w = self.width;
                                 }
                                 max-width: 560px;
-                                min-width: 160px;
+                                min-width: 220px;
+                                horizontal-stretch: 3;
                                 height: 44px;
                                 radius: 22px;
                                 icon: Icons.search;
@@ -644,6 +667,7 @@ export component AppWindow inherits Window {
                         }
                         if root.page == "Album": AlbumView {
                             vertical-stretch: 1;
+                            compact: root.short;
                             title: root.album-title;
                             kind: root.album-kind;
                             meta: root.album-meta;
@@ -696,7 +720,7 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
-                        if root.page == "Search" && root.query != "" && root.search-top.length > 0: VerticalLayout {
+                        if root.page == "Search" && root.query != "" && root.search-top.length > 0 && !root.tiny: VerticalLayout {
                             vertical-stretch: 0;
                             spacing: 6px;
                             CardGrid {
@@ -709,8 +733,9 @@ export component AppWindow inherits Window {
                             Label { text: "Songs"; font-size: 16px; font-weight: 650; }
                         }
                         if root.page == "Home" && root.home-tab == 0: VerticalLayout {
+                            vertical-stretch: 0;
                             spacing: 14px;
-                            HorizontalLayout {
+                            if !root.tiny: HorizontalLayout {
                                 spacing: 10px;
                                 MixTile {
                                     title: "On repeat";
@@ -734,7 +759,7 @@ export component AppWindow inherits Window {
                                     clicked => { root.go-page("Recently added"); }
                                 }
                             }
-                            if root.recent-albums.length > 0: CardGrid {
+                            if root.recent-albums.length > 0 && !root.short: CardGrid {
                                 heading: "Jump back in";
                                 cards: root.recent-albums;
                                 max-rows: 1;
@@ -802,6 +827,7 @@ export component AppWindow inherits Window {
                 }
                 if root.now-panel: NowPanel {
                     width: root.side-width;
+                    lines: root.panel-lines;
                     art: root.now-panel-art.width > 0 ? root.now-panel-art : root.now-art;
                     title: root.now-title;
                     artist: root.now-artist;
@@ -948,6 +974,7 @@ export component AppWindow inherits Window {
             }
             bar := PlayerBar {
                 floating: true;
+                top-inset: root.mini ? root.titlebar-inset : 0px;
                 opacity: root.opened || !Motion.on ? 1 : 0;
                 animate opacity { duration: Motion.on ? 420ms : 0ms; delay: Motion.on ? 200ms : 0ms; easing: Ease.arrive; }
                 vertical-stretch: root.mini ? 1 : 0;
@@ -1107,7 +1134,7 @@ export component AppWindow inherits Window {
 
     if !root.mini: Notices {
         width: min(360px, root.width - 48px);
-        x: root.width - self.width - 20px;
+        x: root.width - self.width - root.gap;
         y: root.titlebar-inset + 20px;
         // Clear of the status toast while one shows.
         height: root.height - 96px - 16px - (root.status != "" ? 46px : 0px) - self.y;

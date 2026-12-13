@@ -162,6 +162,7 @@ fn card(title: String, subtitle: String) -> CardRow {
         title: title.into(),
         subtitle: subtitle.into(),
         art: Default::default(),
+        round: false,
     }
 }
 

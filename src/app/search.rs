@@ -159,11 +159,14 @@ impl Controller {
             let mut found = Vec::new();
             let mut cards = Vec::new();
             let mut jobs = Vec::new();
+            // The artists come first; they get round pictures.
+            let mut rounds = 0usize;
             for a in artists {
                 if let Some(url) = &a.image_url {
                     jobs.push((cards.len(), url.clone()));
                 }
                 cards.push((a.artist.name.clone(), "Artist".to_owned()));
+                rounds += 1;
                 found.push(Nav::Artist(a.artist));
             }
             for a in albums
@@ -191,15 +194,20 @@ impl Controller {
             this.ui(move |w| {
                 let rows = cards
                     .into_iter()
-                    .map(|(title, subtitle)| crate::CardRow {
+                    .enumerate()
+                    .map(|(i, (title, subtitle))| crate::CardRow {
                         title: title.into(),
                         subtitle: subtitle.into(),
                         art: Default::default(),
+                        round: i < rounds,
                     })
                     .collect();
                 models::update(w.get_search_top(), rows);
             });
-            this.load_cards(generation, "search-top", jobs, 0.08);
+            let (artists, albums): (Vec<_>, Vec<_>) =
+                jobs.into_iter().partition(|(i, _)| *i < rounds);
+            this.load_cards(generation, "search-top", artists, 0.5);
+            this.load_cards(generation, "search-top", albums, 0.08);
         });
     }
 }

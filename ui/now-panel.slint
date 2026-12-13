@@ -41,6 +41,9 @@ export component NowPanel inherits Rectangle {
     animate shown { duration: Motion.on && root.fading ? 420ms : 0ms; easing: Ease.arrive; }
 
     private property <int> upcoming: max(0, root.queue.length - root.queue-current - 1);
+    /// Lyric lines shown: more on taller windows, so the panel doesn't sit half empty.
+    /// Given by the window, as the panel's own height depends on it.
+    in property <int> lines: 4;
 
     background: Theme.panel;
     border-radius: 16px;
@@ -90,7 +93,8 @@ export component NowPanel inherits Rectangle {
         // The lyric being sung, with the one before and two after.
         if root.lyrics.length > 0: Rectangle {
             border-radius: 12px;
-            background: Theme.surface;
+            // Darker than the panel, so lyrics read over bright scenery behind it.
+            background: #0000004d;
             height: words.preferred-height;
             TouchArea {
                 mouse-cursor: pointer;
@@ -100,10 +104,10 @@ export component NowPanel inherits Rectangle {
             words := VerticalLayout {
                 padding: 14px;
                 padding-top: 12px;
-                Label { text: "Lyrics"; font-size: 11px; font-weight: 650; color: Theme.faint; height: 20px; }
+                Label { text: "Lyrics"; font-size: 11px; font-weight: 650; color: Theme.muted; height: 20px; }
                 for line[i] in root.lyrics: Label {
                     private property <int> from: max(0, root.lyric-index - 1);
-                    visible: i >= self.from && i < self.from + 4;
+                    visible: i >= self.from && i < self.from + root.lines;
                     height: self.visible ? self.preferred-height + 6px : 0px;
                     vertical-alignment: bottom;
                     text: line.text;

@@ -570,9 +570,14 @@ impl Preset {
             };
             return format!("{kind} · {}", self.style.label());
         }
+        // Illustrations keep their own colours, and a palette named like its scene
+        // needn't be said twice.
+        if illustrated::is(self.scene) || self.palette == self.scene.label() {
+            return format!("{} · {}", self.scene.kept().label(), self.style.label());
+        }
         format!(
             "{} · {} · {}",
-            self.scene.label(),
+            self.scene.kept().label(),
             self.palette,
             self.style.label()
         )

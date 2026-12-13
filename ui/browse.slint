@@ -7,6 +7,8 @@ export struct CardRow {
     title: string,
     subtitle: string,
     art: image,
+    /// An artist: a round picture, in a row that may also hold albums.
+    round: bool,
 }
 
 component Card inherits Rectangle {
@@ -66,6 +68,10 @@ export component MixTile inherits Rectangle {
     in property <string> icon;
     in property <color> tint;
     callback clicked;
+    // Equal shares of the row, whatever the text.
+    horizontal-stretch: 1;
+    min-width: 0px;
+    preferred-width: 0px;
     height: 76px;
     border-radius: 16px;
     border-width: 1px;
@@ -96,8 +102,8 @@ export component MixTile inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: 2px;
-            Label { text: root.title; font-size: 14px; font-weight: 650; }
-            Label { text: root.subtitle; font-size: 11.5px; color: Theme.muted; }
+            Label { text: root.title; font-size: 14px; font-weight: 650; overflow: elide; }
+            Label { text: root.subtitle; font-size: 11.5px; color: Theme.muted; overflow: elide; }
         }
     }
     tap := TouchArea {
@@ -115,8 +121,11 @@ export component CardGrid inherits VerticalLayout {
     in property <int> max-rows;
     in property <length> min-card: 172px;
     callback open(int);
-    private property <int> columns: max(2, floor((root.width + 4px) / root.min-card));
-    private property <length> card-width: (root.width - (root.columns - 1) * 4px) / root.columns;
+    // Cards pad their picture by 10px for the hover; the rows reach 10px past each side
+    // so the pictures line up with the heading and the page's other edges.
+    private property <length> span: root.width + 20px;
+    private property <int> columns: max(2, floor((root.span + 4px) / root.min-card));
+    private property <length> card-width: (root.span - (root.columns - 1) * 4px) / root.columns;
     private property <int> rows: root.max-rows > 0 ? min(root.max-rows, ceil(root.cards.length / root.columns)) : ceil(root.cards.length / root.columns);
     spacing: 4px;
     if root.cards.length > 0 && root.heading != "": Label {
@@ -125,18 +134,26 @@ export component CardGrid inherits VerticalLayout {
         font-size: 16px;
         font-weight: 650;
     }
-    for r in root.rows: HorizontalLayout {
-        spacing: 4px;
-        alignment: start;
-        for c in root.columns: Rectangle {
-            width: root.card-width;
-            height: root.card-width + 34px;
-            if r * root.columns + c < root.cards.length: Card {
-                width: parent.width;
-                height: parent.height;
-                card: root.cards[r * root.columns + c];
-                round: root.round;
-                clicked => { root.open(r * root.columns + c); }
+    Rectangle {
+        height: rows-box.preferred-height;
+        rows-box := VerticalLayout {
+            x: -10px;
+            width: root.span;
+            spacing: 4px;
+            for r in root.rows: HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                for c in root.columns: Rectangle {
+                    width: root.card-width;
+                    height: root.card-width + 34px;
+                    if r * root.columns + c < root.cards.length: Card {
+                        width: parent.width;
+                        height: parent.height;
+                        card: root.cards[r * root.columns + c];
+                        round: root.round || root.cards[r * root.columns + c].round;
+                        clicked => { root.open(r * root.columns + c); }
+                    }
+                }
             }
         }
     }
@@ -151,10 +168,12 @@ component Header inherits HorizontalLayout {
     in property <[string]> links;
     in property <bool> loading;
     callback link(int);
+    /// The artwork's side; smaller on short windows so the tracks below get room.
+    in property <length> size: 168px;
     spacing: 24px;
-    height: 168px;
+    height: root.size;
     Rectangle {
-        width: 168px;
+        width: root.size;
         border-radius: root.round ? self.width / 2 : Theme.radius-l;
         background: Theme.raised;
         clip: true;
@@ -376,8 +395,10 @@ export component AlbumView inherits VerticalLayout {
     callback menu-action(string);
     callback add-playlist(int);
     callback artist(int, int);
-    spacing: 22px;
+    in property <bool> compact;
+    spacing: root.compact ? 14px : 22px;
     Header {
+        size: root.compact ? 104px : 168px;
         art: root.cover;
         kind: root.kind;
         title: root.title;

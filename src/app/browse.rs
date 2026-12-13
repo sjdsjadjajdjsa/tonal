@@ -155,6 +155,7 @@ fn cards(rows: Vec<(String, String)>) -> Vec<CardRow> {
             title: title.into(),
             subtitle: subtitle.into(),
             art: Default::default(),
+            round: false,
         })
         .collect()
 }

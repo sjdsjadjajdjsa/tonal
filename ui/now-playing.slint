@@ -37,8 +37,11 @@ export component NowPlayingView inherits Rectangle {
     private property <length> pad-left: root.slim ? 28px : 56px;
     private property <length> pad-right: root.slim ? 24px : 48px;
     private property <bool> side: root.lyrics.length > 0 && root.lyrics[0].time >= 0 && root.width >= 860px;
-    private property <length> lyrics-width: root.side ? min(520px, (root.width - root.pad-left - root.pad-right) * 0.46) : 0px;
-    private property <length> column-width: root.width - root.pad-left - root.pad-right - (root.side ? root.lyrics-width + 32px : 0px);
+    // Cover and lyrics stay together in the middle on very wide windows.
+    private property <length> content: min(root.width - root.pad-left - root.pad-right, 1180px);
+    private property <length> left: (root.width - root.content) / 2;
+    private property <length> lyrics-width: root.side ? min(520px, root.content * 0.46) : 0px;
+    private property <length> column-width: root.content - (root.side ? root.lyrics-width + 48px : 0px);
     private property <float> shown: 0;
     init => { root.shown = 1; }
     animate shown { duration: 180ms; easing: ease-out; }
@@ -79,7 +82,7 @@ export component NowPlayingView inherits Rectangle {
     }
 
     VerticalLayout {
-        x: root.pad-left;
+        x: root.left;
         y: root.top;
         width: root.column-width;
         height: root.height - root.top - root.stage-height * 0.6;
@@ -156,7 +159,7 @@ export component NowPlayingView inherits Rectangle {
     }
 
     if root.side: LyricsView {
-        x: root.width - root.pad-right - self.width;
+        x: root.left + root.content - self.width;
         y: root.top;
         width: root.lyrics-width;
         height: root.height - root.top - 24px;
