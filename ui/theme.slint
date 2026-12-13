@@ -28,7 +28,7 @@ export global Motion {
     in-out property <bool> on: true;
     /// How far flowing things (the seek bar's wave) have moved. The waves' frame
     /// loop moves it while it runs (`driven`), so they share frames; otherwise the
-    /// seek bar moves it on a slower timer of its own.
+    /// seek bar moves it on a timer of its own.
     in-out property <length> flow;
     in-out property <bool> driven;
     /// The window is covered or minimized, so nothing needs to move.
@@ -298,10 +298,10 @@ export component Scrubber inherits Rectangle {
     animate amp { duration: root.moving ? 520ms : 0ms; easing: ease-in-out; }
     private property <length> phase: mod(Motion.flow, root.wave);
     Timer {
-        interval: 66ms;
+        interval: 33ms;
         running: !Motion.driven && !Motion.covered && !Motion.minimized
             && root.wavy && root.playing && root.moving && root.amp > 0px;
-        triggered => { Motion.flow = mod(Motion.flow + 1.8px, 260px); }
+        triggered => { Motion.flow = mod(Motion.flow + 0.9px, 260px); }
     }
 
     private property <length> played: root.track-w * root.ratio + root.track-x;
@@ -357,7 +357,8 @@ export component Scrubber inherits Rectangle {
         // One hump per piece, alternating up and down. Slint fits a stroked path
         // inside its box, so each piece is a stroke wider than its hump to land
         // exactly where the next one starts.
-        for i in ceil(root.track-w / root.half) + 4: Path {
+        // Only the humps up to the playhead; the rest would be clipped anyway.
+        for i in ceil(max(0px, root.played - root.track-x) / root.half) + 3: Path {
             // This hump's middle, measured from the start of the bar.
             private property <length> middle: (i - 2) * root.half + root.phase + root.half / 2;
             private property <length> lift: root.amp * (mod(i, 2) == 0 ? -2 : 2)

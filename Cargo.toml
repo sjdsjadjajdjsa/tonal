@@ -73,3 +73,7 @@ strip = true
 
 [package.metadata.cargo-machete]
 ignored = ["md-5"]
+
+# A macOS fix for the window frames: see vendor/softbuffer/TONAL.md.
+[patch.crates-io]
+softbuffer = { path = "vendor/softbuffer" }
