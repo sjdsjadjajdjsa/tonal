@@ -406,6 +406,12 @@ export component AppWindow inherits Window {
         background: Theme.background.with-alpha(1);
         Image { width: root.width; height: root.height; source: root.ambient; image-fit: fill; }
         Rectangle { background: #00000040; }
+        // A soft glow in the cover's colour behind the art. Whole window, so it has
+        // no edge.
+        Rectangle {
+            // Faint: a strong glow shows its steps as rings.
+            background: @radial-gradient(circle, root.wave-accent.with-alpha(0.12) 0%, root.wave-accent.with-alpha(0.04) 50%, transparent 80%);
+        }
     }
     // Frosted glass behind the floating panels: the scene blurred, with the panels'
     // rounded shapes cut into the picture itself (src/app/themes.rs `frost_mask`), as
@@ -486,6 +492,8 @@ export component AppWindow inherits Window {
                 // Nothing here may push the player bar below the window.
                 min-height: 0px;
                 Sidebar {
+                    // Hidden under the now playing view, which no longer paints over it.
+                    visible: !root.now-open;
                     floating: true;
                     dense: root.dense-side;
                     opacity: root.opened || !Motion.on ? 1 : 0;
