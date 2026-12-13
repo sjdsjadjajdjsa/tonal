@@ -891,7 +891,9 @@ export component AppWindow inherits Window {
         width: min(360px, root.width - 48px);
         x: root.width - self.width - 20px;
         y: root.titlebar-inset + 20px;
-        height: root.height - 96px - 16px - self.y;
+        // Clear of the status toast while one shows.
+        height: root.height - 96px - 16px - (root.status != "" ? 46px : 0px) - self.y;
+        animate height { duration: Motion.on ? 260ms : 0ms; easing: Ease.arrive; }
         notices: root.notices;
         act(id, which) => { root.notice-action(id, which); }
     }

@@ -38,6 +38,7 @@ pub fn set_playing(window: &AppWindow, playing: bool) {
             window.set_wave_resting(false);
         }
         if !waves.timer.running() {
+            window.global::<crate::Motion>().set_driven(true);
             waves.last = Instant::now();
             let weak = window.as_weak();
             waves.timer.start(TimerMode::Repeated, FRAME, move || {
@@ -72,9 +73,13 @@ fn tick(window: &AppWindow) {
         } else {
             (window.get_wave_width(), window.get_wave_height())
         };
+        let motion = window.global::<crate::Motion>();
+        // The seek bar's wave flows about 27 px a second; 260 is ten of its waves.
+        motion.set_flow((motion.get_flow() + dt * 27.0) % 260.0);
         let frame = waves.visualizer.frame(dt, width, height);
         if waves.visualizer.is_settled() {
             waves.timer.stop();
+            motion.set_driven(false);
             window.set_wave_resting(true);
             window.set_wave_back(Default::default());
             window.set_wave_front(Default::default());

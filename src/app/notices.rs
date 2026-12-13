@@ -12,13 +12,14 @@ pub enum Action {
     OpenUrl(&'static str),
     /// Settings, Updates: installs the version found, or opens its page.
     InstallUpdate,
-    /// Hides the update notice until a later version than this one comes out.
+    /// Keeps the update notice for this version away for a few days.
     SkipUpdate(String),
-    /// Release notes in a dialog; `install` names the version that's out, if any.
+    /// Release notes of `version` in a dialog; `confirm` labels a button that
+    /// installs it, when it's the version that's out.
     ShowNotes {
-        heading: String,
+        version: String,
         notes: String,
-        install: Option<String>,
+        confirm: Option<String>,
     },
     /// Opens a page from the "Enjoying Tonal?" card, which then never shows again.
     OpenAndDone(&'static str),
@@ -163,14 +164,22 @@ impl Controller {
         let this = self.clone();
         tokio::spawn(async move {
             match update::notes_for(VERSION).await {
-                Ok(notes) if !notes.is_empty() => {
-                    this.show_notes(format!("What's new in {VERSION}"), notes, None)
-                }
+                Ok(notes) if !notes.is_empty() => this.show_notes(VERSION.into(), notes, None),
                 _ => {
-                    let _ = open::that(update::PAGE);
+                    let _ = open::that(update::tag_page(VERSION));
                 }
             }
         });
+    }
+
+    /// Whether a notice with `key` and `title` is showing.
+    pub fn showing(&self, key: &str, title: &str) -> bool {
+        self.state
+            .lock()
+            .notices
+            .shown
+            .iter()
+            .any(|(_, n)| n.key == key && n.title == title)
     }
 
     /// Closes the notice with `key`, if one is showing.
@@ -224,10 +233,10 @@ impl Controller {
                 self.save_settings();
             }
             Action::ShowNotes {
-                heading,
+                version,
                 notes,
-                install,
-            } => self.show_notes(heading, notes, install),
+                confirm,
+            } => self.show_notes(version, notes, confirm),
             Action::OpenAndDone(url) => {
                 self.state.lock().settings.star_card_done = true;
                 self.save_settings();
@@ -238,33 +247,35 @@ impl Controller {
 
     /// Brings the window's list up to date, adding and removing rows rather than
     /// rewriting them, so the cards that stay don't jump or replay their entrance.
+    /// The rows are read on the UI thread, so updates queued from different threads
+    /// can't land out of order and bring back a closed card.
     fn sync_notices(&self) {
-        let rows: Vec<crate::Notice> = self
-            .state
-            .lock()
-            .notices
-            .shown
-            .iter()
-            .map(|(id, n)| crate::Notice {
-                id: *id,
-                icon: n.icon.into(),
-                title: n.title.clone().into(),
-                body: n.body.clone().into(),
-                primary: n
-                    .primary
-                    .as_ref()
-                    .map(|p| p.0.clone())
-                    .unwrap_or_default()
-                    .into(),
-                secondary: n
-                    .secondary
-                    .as_ref()
-                    .map(|p| p.0.clone())
-                    .unwrap_or_default()
-                    .into(),
-            })
-            .collect();
+        let state = self.state.clone();
         self.ui(move |w| {
+            let rows: Vec<crate::Notice> = state
+                .lock()
+                .notices
+                .shown
+                .iter()
+                .map(|(id, n)| crate::Notice {
+                    id: *id,
+                    icon: n.icon.into(),
+                    title: n.title.clone().into(),
+                    body: n.body.clone().into(),
+                    primary: n
+                        .primary
+                        .as_ref()
+                        .map(|p| p.0.clone())
+                        .unwrap_or_default()
+                        .into(),
+                    secondary: n
+                        .secondary
+                        .as_ref()
+                        .map(|p| p.0.clone())
+                        .unwrap_or_default()
+                        .into(),
+                })
+                .collect();
             let model = w.get_notices();
             let Some(model) = model.as_any().downcast_ref::<VecModel<crate::Notice>>() else {
                 w.set_notices(ModelRc::new(VecModel::from(rows)));

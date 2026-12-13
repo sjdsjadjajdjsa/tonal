@@ -192,6 +192,11 @@ impl Controller {
     /// on its own, but checking by hand always shows it.
     fn update_notice(&self, version: String, url: Option<String>, quiet: bool) {
         use super::notices::{Action, Notice, icons};
+        let title = format!("Tonal {version} is out");
+        // The daily check finding the same version shouldn't replay the card.
+        if self.showing("update", &title) {
+            return;
+        }
         let now = crate::library::now_ms();
         {
             let s = self.state.lock();
@@ -210,7 +215,7 @@ impl Controller {
         } else {
             ("Download", "Get it from the download page.")
         };
-        let mut notice = Notice::new("update", icons::DOWNLOAD, format!("Tonal {version} is out"))
+        let mut notice = Notice::new("update", icons::DOWNLOAD, title)
             .body(body)
             .primary(button, Action::InstallUpdate)
             .on_close(Action::SkipUpdate(version.clone()));
@@ -218,19 +223,21 @@ impl Controller {
             notice = notice.secondary(
                 "What's new",
                 Action::ShowNotes {
-                    heading: format!("What's new in {version}"),
+                    confirm: Some(format!("{button} {version}")),
+                    version,
                     notes,
-                    install: Some(version),
                 },
             );
         }
         self.notify(notice);
     }
 
-    /// Release notes in a dialog, with a button to install when `install` names
-    /// the version that's out.
-    pub(super) fn show_notes(&self, heading: String, notes: String, install: Option<String>) {
-        let confirm = install.map(|v| format!("Install {v}")).unwrap_or_default();
+    /// The release notes of `version` in a dialog, with a button labelled `confirm`
+    /// that installs it, if given.
+    pub(super) fn show_notes(&self, version: String, notes: String, confirm: Option<String>) {
+        self.state.lock().notes_page = crate::integrations::update::tag_page(&version);
+        let heading = format!("What's new in {version}");
+        let confirm = confirm.unwrap_or_default();
         self.ui(move |w| {
             w.set_dialog_heading(heading.into());
             w.set_dialog_value(notes.into());
@@ -239,31 +246,36 @@ impl Controller {
         });
     }
 
-    /// After an update, once: a notice offering what changed in this version.
+    /// After an update, once: a notice offering what changed in this version. The
+    /// version counts as seen only once the notes arrived, so being offline at the
+    /// first launch doesn't lose the notice.
     pub(super) fn whats_new(&self) {
         use crate::integrations::update::{self, VERSION};
         let seen = self.state.lock().settings.seen_version.clone();
+        if seen == VERSION {
+            return;
+        }
         // Versions before 0.12 didn't keep this, so anyone with plays has updated.
         let updated = if seen.is_empty() {
             self.library.listening().0 > 0
         } else {
             update::newer(VERSION, &seen)
         };
-        if seen != VERSION {
-            self.state.lock().settings.seen_version = VERSION.into();
-            self.save_settings();
-        }
         if !updated {
+            self.mark_seen();
             return;
         }
         let this = self.clone();
         tokio::spawn(async move {
             use super::notices::{Action, Notice, icons};
             let notes = match update::notes_for(VERSION).await {
-                Ok(notes) if !notes.is_empty() => notes,
-                Ok(_) => return,
+                Ok(notes) => notes,
                 Err(e) => return log::warn!("Release notes: {e:#}"),
             };
+            this.mark_seen();
+            if notes.is_empty() {
+                return;
+            }
             this.notify(
                 Notice::new(
                     "whats-new",
@@ -274,13 +286,18 @@ impl Controller {
                 .primary(
                     "What's new",
                     Action::ShowNotes {
-                        heading: format!("What's new in {VERSION}"),
+                        version: VERSION.into(),
                         notes,
-                        install: None,
+                        confirm: None,
                     },
                 ),
             );
         });
+    }
+
+    fn mark_seen(&self) {
+        self.state.lock().settings.seen_version = crate::integrations::update::VERSION.into();
+        self.save_settings();
     }
 
     /// Settings, Updates: checks, then installs what it found.
@@ -288,7 +305,8 @@ impl Controller {
         use crate::integrations::update::{self, State};
         let (version, url) = match update::state() {
             State::Available { version, url } => (version, url),
-            State::Checking | State::Installing => return,
+            State::Checking => return self.status("Still checking for updates, one moment"),
+            State::Installing => return,
             _ => return self.update_check(false),
         };
         let Some(url) = url else {

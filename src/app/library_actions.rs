@@ -261,7 +261,8 @@ impl Controller {
                 match value {
                     "INSTALL" => self.update_tonal(),
                     "GITHUB" => {
-                        let _ = open::that(crate::integrations::update::PAGE);
+                        let page = self.state.lock().notes_page.clone();
+                        let _ = open::that(page);
                     }
                     _ => {}
                 }

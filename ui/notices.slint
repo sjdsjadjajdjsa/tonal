@@ -30,14 +30,6 @@ component NoticeCard inherits Rectangle {
         drop-shadow-blur: 28px;
         drop-shadow-offset-y: 10px;
         drop-shadow-color: #00000080;
-        // A soft light along the top edge, like a pane of glass catching it.
-        Rectangle {
-            y: 1px;
-            x: 18px;
-            width: parent.width - 36px;
-            height: 1px;
-            background: @linear-gradient(90deg, #ffffff00 0%, #ffffff30 50%, #ffffff00 100%);
-        }
         TouchArea { }
         body := HorizontalLayout {
             padding: 16px;

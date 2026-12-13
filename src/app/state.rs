@@ -29,6 +29,8 @@ pub struct State {
     pub muted_from: Option<f64>,
     pub toast: u64,
     pub notices: super::notices::Notices,
+    /// The release page for the notes dialog's "View on GitHub".
+    pub notes_page: String,
     pub warned_youtube_runtime: bool,
     /// When each song last got a YouTube retry. A retry that plays leaves the
     /// song on YouTube, so a later failure may try YouTube again, but not in a
@@ -70,6 +72,7 @@ impl State {
             muted_from: None,
             toast: 0,
             notices: Default::default(),
+            notes_page: String::new(),
             warned_youtube_runtime: false,
             youtube_retried: Default::default(),
             swapped: Default::default(),

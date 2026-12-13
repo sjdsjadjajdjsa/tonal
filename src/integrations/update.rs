@@ -38,6 +38,11 @@ pub fn set_state(state: State) {
     *STATE.lock() = state;
 }
 
+/// The release page of `version`, like "0.12.0".
+pub fn tag_page(version: &str) -> String {
+    format!("{}/releases/tag/v{version}", env!("CARGO_PKG_REPOSITORY"))
+}
+
 /// What's new in the version last found, or empty.
 pub fn notes() -> String {
     NOTES.lock().clone()
@@ -124,27 +129,34 @@ pub async fn check() -> Result<State> {
 }
 
 /// The release notes of `version` (like "0.12.0") as plain text.
+/// Empty when that version has no release on GitHub.
 pub async fn notes_for(version: &str) -> Result<String> {
-    let release: Release = super::client()
+    let response = super::client()
         .get(format!("{TAGGED}{version}"))
         .header("Accept", "application/vnd.github+json")
         .send()
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(String::new());
+    }
+    let release: Release = response.error_for_status()?.json().await?;
     Ok(plain(release.body.as_deref().unwrap_or_default()))
 }
 
 /// Release notes are Markdown; the dialog shows text, so drop the marks a reader
-/// would otherwise see: headings, bold, links and list dashes.
+/// would otherwise see: headings, bold, code, images, links, list dashes and
+/// GitHub's "Full Changelog" link.
 pub fn plain(markdown: &str) -> String {
-    let mut out = Vec::new();
+    let mut out: Vec<String> = Vec::new();
     for line in markdown.lines() {
         let line = line.trim_end();
         let trimmed = line.trim_start();
-        let text = if let Some(rest) = trimmed.strip_prefix('#') {
-            rest.trim_start_matches('#').trim().to_owned()
+        if trimmed.starts_with("<!--") || trimmed.contains("Full Changelog") {
+            continue;
+        }
+        let hashes = trimmed.len() - trimmed.trim_start_matches('#').len();
+        let text = if hashes > 0 && trimmed[hashes..].starts_with(' ') {
+            trimmed[hashes..].trim().to_owned()
         } else if let Some(rest) = trimmed
             .strip_prefix("- ")
             .or_else(|| trimmed.strip_prefix("* "))
@@ -153,8 +165,10 @@ pub fn plain(markdown: &str) -> String {
         } else {
             line.to_owned()
         };
-        let text = unlink(&text.replace("**", "").replace('`', ""));
-        if text.is_empty() && out.last().is_none_or(|l: &String| l.is_empty()) {
+        let text = unlink(&text.replace("**", "").replace('`', ""))
+            .trim()
+            .to_owned();
+        if text.is_empty() && out.last().is_none_or(|l| l.is_empty()) {
             continue;
         }
         out.push(text);
@@ -165,19 +179,27 @@ pub fn plain(markdown: &str) -> String {
     out.join("\n")
 }
 
-/// `[text](url)` becomes `text`.
+/// `[text](url)` becomes `text` and `![alt](url)` goes away; other brackets stay.
 fn unlink(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
     while let Some(open) = rest.find('[') {
-        let Some(close) = rest[open..].find("](").map(|i| open + i) else {
-            break;
+        let parsed = rest[open + 1..].find(']').and_then(|close| {
+            let close = open + 1 + close;
+            let after = &rest[close + 1..];
+            let end = after.strip_prefix('(')?.find(')')? + close + 2;
+            Some((close, end))
+        });
+        let Some((close, end)) = parsed else {
+            out.push_str(&rest[..=open]);
+            rest = &rest[open + 1..];
+            continue;
         };
-        let Some(end) = rest[close..].find(')').map(|i| close + i) else {
-            break;
-        };
-        out.push_str(&rest[..open]);
-        out.push_str(&rest[open + 1..close]);
+        let image = rest[..open].ends_with('!');
+        out.push_str(&rest[..if image { open - 1 } else { open }]);
+        if !image {
+            out.push_str(&rest[open + 1..close]);
+        }
         rest = &rest[end + 1..];
     }
     out.push_str(rest);
@@ -338,6 +360,15 @@ mod tests {
         assert_eq!(
             plain(md),
             "What's new\n\n• Glass panels, see the site\n• Fixes mpv restarts\n\nThanks\nEveryone"
+        );
+    }
+
+    #[test]
+    fn release_notes_keep_plain_brackets_and_drop_extras() {
+        let md = "#123 is fixed\nFix [beta] crash, see [notes](https://x.y)\n![shot](a.png) Glass\n\n**Full Changelog**: https://github.com/a/b/compare/v1...v2";
+        assert_eq!(
+            plain(md),
+            "#123 is fixed\nFix [beta] crash, see notes\nGlass"
         );
     }
 

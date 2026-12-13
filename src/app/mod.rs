@@ -277,10 +277,14 @@ pub fn run() -> anyhow::Result<()> {
             }
             winit::event::WindowEvent::Occluded(covered) => {
                 themes::set_occluded(*covered);
+                let covered = *covered;
+                c.ui(move |w| w.global::<crate::Motion>().set_covered(covered));
                 EventResult::Propagate
             }
             winit::event::WindowEvent::Resized(size) => {
-                themes::set_minimized(size.width == 0 || size.height == 0);
+                let minimized = size.width == 0 || size.height == 0;
+                themes::set_minimized(minimized);
+                c.ui(move |w| w.global::<crate::Motion>().set_minimized(minimized));
                 themes::set_size(size.width, size.height);
                 EventResult::Propagate
             }
@@ -468,12 +472,18 @@ pub fn run() -> anyhow::Result<()> {
         c.sync_offline();
         c.whats_new();
         c.star_card();
-        // Tonal can stay open for weeks, so look again once a day.
+        // Tonal can stay open for weeks, so look again once a day. The clock is
+        // read each hour, as a sleeping Mac pauses timers but not the date.
         let c = c.clone();
         tokio::spawn(async move {
+            let mut last = std::time::SystemTime::now();
             loop {
-                tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
-                c.update_check(true);
+                tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
+                let now = std::time::SystemTime::now();
+                if now.duration_since(last).unwrap_or_default().as_secs() >= 24 * 60 * 60 {
+                    last = now;
+                    c.update_check(true);
+                }
             }
         });
     });

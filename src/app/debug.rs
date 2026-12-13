@@ -184,6 +184,15 @@ fn demo_library(app: Controller, file: String) {
 }
 
 pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
+    // The player bar as if a song were halfway through, without playing anything.
+    if std::env::var("TONAL_DEBUG_PLAYING").is_ok() {
+        window.set_now_id("debug:playing".into());
+        window.set_now_title("Test song".into());
+        window.set_now_artist("Test artist".into());
+        window.set_duration(200.0);
+        window.set_position(80.0);
+        window.set_paused(false);
+    }
     if let Ok(file) = std::env::var("TONAL_DEBUG_DEMO") {
         demo_library(app.clone(), file);
     }
