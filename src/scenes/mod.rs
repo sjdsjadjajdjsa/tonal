@@ -1,6 +1,6 @@
-mod christmas;
 mod depth;
 mod draw;
+mod illustrated;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod media;
 mod painters;
@@ -608,7 +608,11 @@ pub fn gallery() -> Vec<Preset> {
         look("Liquid glass", Liquid, "Prism", Glass, Pulse, 5),
         look("Outrun", Synthwave, "Outrun", Neon, Pulse, 2),
         look("Deep space", Nebula, "Nebula", Neon, Pulse, 6),
-        look("City rain", Rain, "Tokyo", Neon, Sparkle, 19),
+        Preset {
+            // Rain is quick: at 15 frames a second it stutters.
+            fps: 30,
+            ..look("City rain", Rain, "Tokyo", Neon, Sparkle, 19)
+        },
         look("Ribbons", Ribbons, "Cyber", Neon, Pulse, 23),
         look("Album waves", Ribbons, ALBUM, Clear, Flow, 43),
     ];
@@ -674,15 +678,24 @@ fn paint(scene: Scene, canvas: &mut Canvas, ctx: &Ctx) {
         }),
         Scene::Aurora => p::aurora(canvas, ctx),
         Scene::Dunes => p::dunes(canvas, ctx),
-        Scene::Tide => p::tide(canvas, ctx),
-        Scene::Pines => p::pines(canvas, ctx),
+        Scene::Tide => {
+            illustrated::paint_still(scene, canvas);
+            illustrated::paint_moving(scene, canvas, ctx);
+        }
+        Scene::Pines => {
+            illustrated::paint_still(scene, canvas);
+            illustrated::paint_moving(scene, canvas, ctx);
+        }
 
         Scene::Liquid => p::liquid(canvas, ctx),
         Scene::Synthwave => p::synthwave(canvas, ctx),
 
         Scene::Nebula => p::nebula(canvas, ctx),
 
-        Scene::Rain => p::rain(canvas, ctx),
+        Scene::Rain => {
+            illustrated::paint_still(scene, canvas);
+            illustrated::paint_moving(scene, canvas, ctx);
+        }
         Scene::Ribbons => p::ribbons(canvas, ctx),
         // Retired scenes: `kept` never gives these.
         Scene::Bloom
@@ -692,8 +705,8 @@ fn paint(scene: Scene, canvas: &mut Canvas, ctx: &Ctx) {
         | Scene::Halftone
         | Scene::Paper => p::liquid(canvas, ctx),
         Scene::Winter => {
-            christmas::paint_still(canvas, ctx);
-            christmas::paint_moving(canvas, ctx);
+            illustrated::paint_still(scene, canvas);
+            illustrated::paint_moving(scene, canvas, ctx);
         }
         Scene::Picture => match ctx.poster.as_deref() {
             Some(poster) => paint_poster(canvas, poster),

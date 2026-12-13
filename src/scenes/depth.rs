@@ -1,4 +1,4 @@
-use super::draw::{Canvas, mix, noise2, rand, smooth};
+use super::draw::{Canvas, mix, noise2, smooth};
 use super::{Ctx, Scene};
 
 /// What sits in front of a scene: out-of-focus shapes drifting faster than it.
@@ -7,7 +7,6 @@ enum Near {
     None,
     Bokeh,
     Motes,
-    Drops,
 }
 
 /// How much drifting mist a scene gets, where its horizon sits, and what floats close by.
@@ -23,10 +22,7 @@ fn depth(scene: Scene) -> Depth {
         Scene::Classic | Scene::Picture | Scene::Winter => d(0.0, 0.0, Near::None),
         Scene::Aurora => d(0.35, 0.78, Near::Motes),
         Scene::Dunes => d(0.3, 0.58, Near::Motes),
-        Scene::Tide => d(0.4, 0.52, Near::Motes),
-        Scene::Pines => d(0.6, 0.62, Near::Motes),
         Scene::Synthwave => d(0.4, 0.55, Near::None),
-        Scene::Rain => d(0.35, 0.6, Near::Drops),
         Scene::Liquid | Scene::Ribbons => d(0.0, 0.0, Near::Bokeh),
         Scene::Nebula => d(0.0, 0.0, Near::Motes),
         retired => depth(retired.kept()),
@@ -43,7 +39,6 @@ pub fn apply(scene: Scene, c: &mut Canvas, k: &Ctx) {
         Near::None => {}
         Near::Bokeh => bokeh(c, k),
         Near::Motes => motes(c, k),
-        Near::Drops => drops(c, k),
     }
 }
 
@@ -130,38 +125,5 @@ fn motes(c: &mut Canvas, k: &Ctx) {
             (0.25 + 0.35 * (1.0 - near)) * glint + 0.12,
             0.9,
         );
-    }
-}
-
-fn drops(c: &mut Canvas, k: &Ctx) {
-    let (w, h) = (c.w as f32, c.h as f32);
-    for i in 0..12u32 {
-        let near = k.rnd(1200 + i);
-        let x = k.rnd(1210 + i) * w;
-        let y = wrap(k.rnd(1220 + i), 0.5 + 0.6 * near, k.time, 0.2) * h;
-        let len = (0.05 + 0.08 * near) * h;
-        let shine = mix(k.colors[3], k.colors[4], 0.6);
-        c.ellipse(
-            x,
-            y,
-            (0.6 + 1.6 * near) * h / 300.0,
-            len,
-            0.12,
-            shine,
-            0.1 + 0.12 * near,
-            0.9,
-        );
-        if rand(k.seed ^ i.wrapping_mul(77)) > 0.7 {
-            c.ellipse(
-                x,
-                y + len * 0.8,
-                len * 0.12,
-                len * 0.12,
-                0.0,
-                shine,
-                0.08,
-                0.9,
-            );
-        }
     }
 }

@@ -1,7 +1,7 @@
 //! Frames for the app window, as Slint pixel buffers.
 use super::draw::{self, Canvas};
 use super::{
-    Audio, Preset, Scene, Style, canvas_size, christmas, ctx_for, detail, media, paint_look,
+    Audio, Preset, Scene, Style, canvas_size, ctx_for, detail, illustrated, media, paint_look,
     upscale,
 };
 use slint::{Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
@@ -13,8 +13,9 @@ pub struct Renderer {
     back: Canvas,
     haze: Canvas,
     frame: u32,
-    /// The Christmas scene's still part, kept at full size between frames.
-    winter: christmas::Still,
+    /// Stills of illustrated scenes, kept at full size between frames: two, so a
+    /// crossfade between two of them doesn't refit a picture on every frame.
+    stills: [illustrated::Still; 2],
 }
 
 pub struct Frame {
@@ -87,11 +88,18 @@ impl Renderer {
             back: behind,
             haze,
             frame,
-            winter,
+            stills,
         } = self;
         if illustrated(look.scene) {
             let ctx = ctx_for(look, time, audio);
-            let (image, frost) = winter.frame(look, &ctx, size, |small| {
+            let scene = Some(look.scene.kept());
+            // The slot already holding this scene, else the one the other side of a
+            // crossfade isn't using: new looks take the first, old ones the second.
+            let slot = stills
+                .iter()
+                .position(|s| s.scene() == scene)
+                .unwrap_or(usize::from(back));
+            let (image, frost) = stills[slot].frame(look, &ctx, size, |small| {
                 frost_from(haze, small, w / 2, h / 2)
             });
             return Frame { image, frost };
@@ -142,9 +150,9 @@ impl Renderer {
     }
 }
 
-/// Scenes drawn from an illustration at full size (src/scenes/christmas.rs).
+/// Scenes drawn from an illustration at full size (src/scenes/illustrated.rs).
 fn illustrated(scene: Scene) -> bool {
-    scene.kept() == Scene::Winter
+    illustrated::is(scene)
 }
 
 /// `before` fading into `after` as `mix` runs 0 to 1, eased at both ends.

@@ -8,5 +8,5 @@
 /public
 .DS_Store
 
-# Intermediate of packaging/scenes/christmas.py (19 MB); the JPEG it renders is kept.
-packaging/scenes/christmas.svg
+# Intermediates of packaging/scenes/*.py (up to 19 MB); the JPEGs they render are kept.
+packaging/scenes/*.svg

@@ -198,11 +198,6 @@ impl Canvas {
         }
     }
 
-    /// Adds a soft round glow centred at (x, y) in canvas pixels.
-    pub fn glow(&mut self, x: f32, y: f32, r: f32, c: C, k: f32) {
-        self.ellipse(x, y, r, r, 0.0, c, k, 1.0);
-    }
-
     /// Blends a rotated ellipse; `soft` is the fraction of the radius that fades out.
     #[allow(clippy::too_many_arguments)]
     pub fn ellipse(
