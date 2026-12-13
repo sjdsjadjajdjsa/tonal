@@ -1,6 +1,6 @@
 import { Theme, Icons, Label, Icon, IconButton, Button, Segmented, TextField, Motion, Ease, Reveal } from "theme.slint";
 import { Sidebar, PlaylistRow } from "sidebar.slint";
-import { TrackList, TrackRow } from "track-list.slint";
+import { TrackList, TrackRow, TrackMenu, CardMenu, Menus } from "track-list.slint";
 import { PlayerBar } from "player-bar.slint";
 import { SettingsView, SettingRow, LyricsView, LyricRow } from "views.slint";
 import { Dialog, Palette, PaletteItem } from "dialogs.slint";
@@ -13,7 +13,7 @@ import { WaveLook } from "visualizer.slint";
 import { Notices, Notice } from "notices.slint";
 import { Ambient } from "ambient.slint";
 import { NowPanel } from "now-panel.slint";
-export { Notice, PaletteItem, TrackRow, PlaylistRow, SettingRow, LyricRow, CardRow, Theme, ThemeStudio, ThemeCard, PaletteRow, WaveLook, Motion }
+export { Notice, PaletteItem, TrackRow, TrackMenu, CardMenu, Menus, PlaylistRow, SettingRow, LyricRow, CardRow, Theme, ThemeStudio, ThemeCard, PaletteRow, WaveLook, Motion }
 
 export component AppWindow inherits Window {
     in property <string> window-title: "Tonal";
@@ -269,17 +269,26 @@ export component AppWindow inherits Window {
         root.narrow = root.width - (root.slim ? 128px : 292px) - side < 600px;
         root.wide-list = root.width - (root.slim ? 128px : 292px) - side > 760px;
     }
-    changed width => { root.update-wide(); }
+    changed width => {
+        root.update-wide();
+        Menus.window-width = self.width;
+    }
+    changed height => { Menus.window-height = self.height; }
     changed panel => { root.update-wide(); }
     changed now-panel => { root.update-wide(); }
-    init => { root.update-wide(); }
+    init => {
+        root.update-wide();
+        Menus.window-width = self.width;
+        Menus.window-height = self.height;
+    }
 
     callback search(string);
     callback navigate(string);
     callback playlist(int);
     callback play(int);
     callback track-action(int, string);
-    callback menu(int);
+    /// A song's menu opens on a list ("tracks" or "queue").
+    callback menu(string, int) -> TrackMenu;
     callback command(string);
     callback seek(float);
     callback volume-change(float);
@@ -311,6 +320,15 @@ export component AppWindow inherits Window {
 
     public function focus-search() {
         root.search-focus += 1;
+    }
+
+    /// Puts `text` on the clipboard. Slint has no clipboard call of its own, but a
+    /// text field can copy its selection on every platform.
+    public function copy-text(text: string) {
+        clipboard.text = text;
+        clipboard.select-all();
+        clipboard.copy();
+        clipboard.text = "";
     }
 
     private property <string> empty-text: root.page == "Home" ? "Play something and it shows up here"
@@ -635,7 +653,7 @@ export component AppWindow inherits Window {
                             action(a) => { root.artist-action(a); }
                             play(i) => { root.play(i); }
                             like(i) => { root.track-action(i, "Like / Unlike"); }
-                            open-menu(i) => { root.menu(i); }
+                            open-menu(i) => { return root.menu("tracks", i); }
                             menu-action(a) => { root.menu-action(a); }
                             add-playlist(id) => { root.add-playlist(id); }
                             artist(i, w) => { root.open-artist("tracks", i, w); }
@@ -658,7 +676,7 @@ export component AppWindow inherits Window {
                             open-artist(i) => { root.open-artist("album", -1, i); }
                             play(i) => { root.play(i); }
                             like(i) => { root.track-action(i, "Like / Unlike"); }
-                            open-menu(i) => { root.menu(i); }
+                            open-menu(i) => { return root.menu("tracks", i); }
                             menu-action(a) => { root.menu-action(a); }
                             add-playlist(id) => { root.add-playlist(id); }
                             artist(i, w) => { root.open-artist("tracks", i, w); }
@@ -704,6 +722,7 @@ export component AppWindow inherits Window {
                                 cards: root.search-top;
                                 max-rows: 1;
                                 min-card: 140px;
+                                kind: "search-top";
                                 open(i) => { root.open-card("search-top", i); }
                             }
                             Label { text: "Songs"; font-size: 16px; font-weight: 650; }
@@ -739,6 +758,7 @@ export component AppWindow inherits Window {
                                 cards: root.recent-albums;
                                 max-rows: 1;
                                 min-card: 150px;
+                                kind: "recent-album";
                                 open(i) => { root.open-card("recent-album", i); }
                             }
                             Label { text: "Recently played"; font-size: 16px; font-weight: 650; }
@@ -770,7 +790,7 @@ export component AppWindow inherits Window {
                             empty-text: root.empty-text;
                             play(i) => { root.play(i); }
                             like(i) => { root.track-action(i, "Like / Unlike"); }
-                            open-menu(i) => { root.menu(i); }
+                            open-menu(i) => { return root.menu("tracks", i); }
                             menu-action(a) => { root.menu-action(a); }
                             add-playlist(id) => { root.add-playlist(id); }
                             artist(i, w) => { root.open-artist("tracks", i, w); }
@@ -879,12 +899,17 @@ export component AppWindow inherits Window {
                             min-height: 80px;
                             compact: true;
                             tracks: root.queue;
+                            playlists: root.playlists;
                             current: root.queue-current;
                             empty-text: "Queue is empty";
                             play(i) => { root.queue-action(i, "jump"); }
                             remove(i) => { root.queue-action(i, "remove"); }
                             reorder(i, d) => { root.queue-move(i, d); }
+                            open-menu(i) => { return root.menu("queue", i); }
+                            menu-action(a) => { root.menu-action(a); }
+                            add-playlist(id) => { root.add-playlist(id); }
                             artist(i, w) => { root.open-artist("queue", i, w); }
+                            album(i) => { root.open-album("queue", i); }
                         }
                         if root.panel == "eq": EqPanel {
                             padding-left: 8px;
@@ -1161,5 +1186,13 @@ export component AppWindow inherits Window {
             background: #00000080;
             hint := Label { text: "Click anywhere or press Esc to come back"; font-size: 12px; color: #ffffffd0; }
         }
+    }
+
+    // Off screen and never focused: only `copy-text` uses it.
+    clipboard := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        enabled: false;
     }
 }

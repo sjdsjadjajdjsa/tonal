@@ -276,7 +276,10 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
     // "1240x780": the window at that size, for checking layouts.
     if let Some((w, h)) = std::env::var("TONAL_DEBUG_SIZE")
         .ok()
-        .and_then(|v| v.split_once('x').map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>())))
+        .and_then(|v| {
+            v.split_once('x')
+                .map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>()))
+        })
         .and_then(|(w, h)| Some((w.ok()?, h.ok()?)))
     {
         window.window().set_size(slint::LogicalSize::new(w, h));
@@ -335,6 +338,38 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
         slint::Timer::single_shot(std::time::Duration::from_secs(5), move || {
             if let Some((kind, index)) = spec.split_once(':') {
                 c.open_card(kind, index.parse().unwrap_or(0));
+            }
+        });
+    }
+    // Opens a right-click menu once the page has loaded: "track:0", "queue:0" or
+    // "card:search-top:0", with "@x,y" after it to open at that point in the window.
+    // TONAL_DEBUG_MENU_SECS sets how long to wait.
+    if let Ok(spec) = std::env::var("TONAL_DEBUG_MENU") {
+        let (target, at) = spec.split_once('@').unwrap_or((spec.as_str(), ""));
+        let (x, y) = at
+            .split_once(',')
+            .and_then(|(x, y)| Some((x.trim().parse().ok()?, y.trim().parse().ok()?)))
+            .unwrap_or((-1.0, -1.0));
+        let (list, index) = target.rsplit_once(':').unwrap_or((target, "0"));
+        let list = match list {
+            "track" => "tracks",
+            _ => list.strip_prefix("card:").unwrap_or(list),
+        }
+        .to_string();
+        let index = index.parse().unwrap_or(0);
+        let secs = std::env::var("TONAL_DEBUG_MENU_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(6);
+        let weak = window.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_secs(secs), move || {
+            if let Some(w) = weak.upgrade() {
+                let menus = w.global::<crate::Menus>();
+                menus.set_debug_list(list.into());
+                menus.set_debug_index(index);
+                menus.set_debug_x(x);
+                menus.set_debug_y(y);
+                menus.set_debug_serial(menus.get_debug_serial() + 1);
             }
         });
     }

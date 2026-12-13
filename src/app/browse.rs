@@ -361,25 +361,14 @@ impl Controller {
 
     fn show_artist(&self, artist: ArtistRef) {
         let generation = self.begin_page("Artist", artist.name.clone());
-        let key = artist_key(&artist);
-        if let Some(Cached::Artist(page)) = self.cached(&key) {
+        if let Some(Cached::Artist(page)) = self.cached(&artist_key(&artist)) {
             self.fill_artist(generation, page);
             return;
         }
         let this = self.clone();
         tokio::spawn(async move {
-            let result = if artist.source == SourceKind::Local {
-                this.library
-                    .local_tracks()
-                    .map(|tracks| local_artist(tracks, &artist))
-            } else {
-                crate::sources::artist(&artist).await
-            };
-            match result {
-                Ok(page) => {
-                    this.remember(key, Cached::Artist(page.clone()));
-                    this.fill_artist(generation, page);
-                }
+            match this.artist_page(&artist).await {
+                Ok(page) => this.fill_artist(generation, page),
                 Err(e) => this.fail(generation, e),
             }
         });
@@ -466,25 +455,14 @@ impl Controller {
 
     fn show_album(&self, album: AlbumRef) {
         let generation = self.begin_page("Album", album.title.clone());
-        let key = album_key(&album);
-        if let Some(Cached::Album(page)) = self.cached(&key) {
+        if let Some(Cached::Album(page)) = self.cached(&album_key(&album)) {
             self.fill_album(generation, page);
             return;
         }
         let this = self.clone();
         tokio::spawn(async move {
-            let result = if album.source == SourceKind::Local {
-                this.library
-                    .local_tracks()
-                    .map(|tracks| local_album(tracks, &album))
-            } else {
-                crate::sources::album(&album).await
-            };
-            match result {
-                Ok(page) => {
-                    this.remember(key, Cached::Album(page.clone()));
-                    this.fill_album(generation, page);
-                }
+            match this.album_page(&album).await {
+                Ok(page) => this.fill_album(generation, page),
                 Err(e) => this.fail(generation, e),
             }
         });
@@ -530,7 +508,7 @@ impl Controller {
         }
     }
 
-    fn track_in(&self, list: &str, index: i32) -> Option<Track> {
+    pub(super) fn track_in(&self, list: &str, index: i32) -> Option<Track> {
         let s = self.state.lock();
         match list {
             "now" => s.current.clone(),
@@ -566,33 +544,58 @@ impl Controller {
     }
 
     pub fn open_card(&self, kind: &str, index: i32) {
-        let Ok(index) = usize::try_from(index) else {
-            return;
-        };
+        if let Some(nav) = self.card_target(kind, index) {
+            self.go(nav);
+        }
+    }
+
+    /// The album or artist a card shows.
+    pub(super) fn card_target(&self, kind: &str, index: i32) -> Option<Nav> {
+        let index = usize::try_from(index).ok()?;
         if let Some(nav) = self.collection_target(kind, index) {
-            self.go(nav);
-            return;
+            return Some(nav);
         }
-        let target = {
-            let s = self.state.lock();
-            let page = s.artist_page.as_ref();
-            match kind {
-                "album" => page
-                    .and_then(|p| p.albums.get(index))
-                    .cloned()
-                    .map(Nav::Album),
-                "single" => page
-                    .and_then(|p| p.singles.get(index))
-                    .cloned()
-                    .map(Nav::Album),
-                _ => page
-                    .and_then(|p| p.similar.get(index))
-                    .map(|c| Nav::Artist(c.artist.clone())),
-            }
+        let s = self.state.lock();
+        let page = s.artist_page.as_ref()?;
+        match kind {
+            "album" => page.albums.get(index).cloned().map(Nav::Album),
+            "single" => page.singles.get(index).cloned().map(Nav::Album),
+            "artist" => page
+                .similar
+                .get(index)
+                .map(|c| Nav::Artist(c.artist.clone())),
+            _ => None,
+        }
+    }
+
+    /// An album's songs, from the cache when it was opened lately.
+    pub(super) async fn album_page(&self, album: &AlbumRef) -> anyhow::Result<AlbumPage> {
+        let key = album_key(album);
+        if let Some(Cached::Album(page)) = self.cached(&key) {
+            return Ok(page);
+        }
+        let page = if album.source == SourceKind::Local {
+            local_album(self.library.local_tracks()?, album)
+        } else {
+            crate::sources::album(album).await?
         };
-        if let Some(nav) = target {
-            self.go(nav);
+        self.remember(key, Cached::Album(page.clone()));
+        Ok(page)
+    }
+
+    /// An artist's page, from the cache when it was opened lately.
+    pub(super) async fn artist_page(&self, artist: &ArtistRef) -> anyhow::Result<ArtistPage> {
+        let key = artist_key(artist);
+        if let Some(Cached::Artist(page)) = self.cached(&key) {
+            return Ok(page);
         }
+        let page = if artist.source == SourceKind::Local {
+            local_artist(self.library.local_tracks()?, artist)
+        } else {
+            crate::sources::artist(artist).await?
+        };
+        self.remember(key, Cached::Artist(page.clone()));
+        Ok(page)
     }
 
     pub fn artist_action(&self, action: &str) {
