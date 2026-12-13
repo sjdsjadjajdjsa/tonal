@@ -2,6 +2,13 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.12.2 - 2026-12-13
+
+### Changed
+- **Volume:** a bubble over the slider shows the level while you drag it, and the speaker's sound waves fade in one by one as it rises, with a cross when muted.
+- **Sharper small covers:** the round covers on mixes, song rows and the player are decoded at the size they're shown, so their edges are smooth instead of jagged.
+- **New screenshots** in the README, with Tonal 0.11 and 0.12 side by side.
+
 ## 0.12.1 - 2026-12-13
 
 ### Fixed

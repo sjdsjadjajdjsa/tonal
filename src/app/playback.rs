@@ -273,7 +273,8 @@ impl Controller {
                     let artwork = t.clone();
                     tokio::spawn(async move {
                         if let Some(url) = artwork.artwork_url
-                            && let Ok(pixels) = crate::artwork::load(&url, 128).await
+                            && let Ok(pixels) = crate::artwork::load(&url, 112).await
+                        // Twice the bar's 56px cover.
                         {
                             let check = this.state.clone();
                             let id = artwork.id;

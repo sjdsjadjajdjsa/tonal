@@ -4,7 +4,7 @@ use slint::ComponentHandle;
 
 /// Runs a test script, one step per line, by sending input straight to the window so the
 /// real pointer and keyboard focus stay untouched: `wait ms`, `click x y`, `dclick x y`,
-/// `rclick x y`, `move x y`, `scroll x y dy`,
+/// `rclick x y`, `move x y`, `down x y`, `up x y`, `scroll x y dy`,
 /// `type text`, `key name`, `shot path`, `cmd command`, `page name`,
 /// `theme action value`, `eq preset`, `size w h`, `log text`.
 fn run_script(
@@ -70,6 +70,17 @@ fn run_script(
                 });
             }
             "move" => win.dispatch_event(WindowEvent::PointerMoved { position: at }),
+            "down" => {
+                win.dispatch_event(WindowEvent::PointerMoved { position: at });
+                win.dispatch_event(WindowEvent::PointerPressed {
+                    position: at,
+                    button: PointerEventButton::Left,
+                });
+            }
+            "up" => win.dispatch_event(WindowEvent::PointerReleased {
+                position: at,
+                button: PointerEventButton::Left,
+            }),
             "scroll" => {
                 win.dispatch_event(WindowEvent::PointerMoved { position: at });
                 win.dispatch_event(WindowEvent::PointerScrolled {
