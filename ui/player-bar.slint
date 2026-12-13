@@ -145,6 +145,20 @@ export component PlayerBar inherits Rectangle {
             root.song-in = true;
         }
     }
+    /// The cover loads a moment after the title changes: it fades in when it arrives.
+    private property <bool> cover-in: true;
+    changed art => {
+        root.cover-in = false;
+        cover-kick.running = true;
+    }
+    cover-kick := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.cover-in = true;
+        }
+    }
     callback open-album();
     private property <length> chooser-x;
     private property <length> chooser-y;
@@ -217,8 +231,8 @@ export component PlayerBar inherits Rectangle {
                 Artwork {
                     source: root.art;
                     size: 56px;
-                    opacity: root.song-in || !Motion.on ? 1 : 0.2;
-                    animate opacity { duration: root.song-in && Motion.on ? 420ms : 0ms; easing: Ease.arrive; }
+                    opacity: (root.song-in && root.cover-in) || !Motion.on ? 1 : 0.15;
+                    animate opacity { duration: root.song-in && root.cover-in && Motion.on ? 420ms : 0ms; easing: Ease.arrive; }
                     TouchArea {
                         enabled: root.has-track;
                         mouse-cursor: root.has-track ? pointer : default;
@@ -281,7 +295,7 @@ export component PlayerBar inherits Rectangle {
             HorizontalLayout {
                 spacing: 10px;
                 Label { text: root.elapsed; width: 40px; horizontal-alignment: right; font-size: 11px; color: Theme.muted; }
-                Scrubber { value: root.position; maximum: root.duration; wavy: true; playing: !root.paused; changed(v) => { root.seek(v); } }
+                Scrubber { value: root.position; maximum: root.duration; wavy: true; glide: true; playing: !root.paused; changed(v) => { root.seek(v); } }
                 total-box := Rectangle {
                     width: 40px;
                     // Until a song's length is known, "0:00" rather than a gap.
@@ -372,7 +386,7 @@ export component PlayerBar inherits Rectangle {
             VerticalLayout { alignment: center; IconButton { icon: Icons.next; filled: true; tint: Theme.text; size: 30px; icon-size: 15px; clicked => { root.command("next"); } } }
             VerticalLayout { alignment: center; IconButton { icon: root.repeat == "One" ? Icons.repeat-one : Icons.repeat; active: root.repeat != "Off"; size: 30px; icon-size: 15px; clicked => { root.command("repeat"); } } }
         }
-        Scrubber { value: root.position; maximum: root.duration; bar: 3px; wavy: true; playing: !root.paused; changed(v) => { root.seek(v); } }
+        Scrubber { value: root.position; maximum: root.duration; bar: 3px; wavy: true; glide: true; playing: !root.paused; changed(v) => { root.seek(v); } }
     }
 
     private property <length> sleep-right;

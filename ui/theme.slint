@@ -272,7 +272,17 @@ export component Scrubber inherits Rectangle {
     in property <bool> stretchy;
     callback changed(float);
     private property <float> drag;
-    private property <float> shown: touch.pressed ? root.drag : root.value;
+    /// The playhead glides between position updates instead of stepping once a
+    /// second. `value` comes in seconds while the song plays.
+    in property <bool> glide;
+    private property <float> ahead;
+    changed value => { root.ahead = 0; }
+    Timer {
+        interval: 33ms;
+        running: root.glide && root.playing && root.moving && !touch.pressed && root.ahead < 1;
+        triggered => { root.ahead = min(1, root.ahead + 0.033); }
+    }
+    private property <float> shown: touch.pressed ? root.drag : min(root.maximum, root.value + root.ahead);
     private property <float> ratio: root.maximum > 0 ? clamp(root.shown / root.maximum, 0, 1) : 0;
     private property <bool> engaged: touch.has-hover || touch.pressed;
     private property <bool> moving: Motion.on;

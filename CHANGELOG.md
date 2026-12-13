@@ -7,6 +7,12 @@ All notable changes to Tonal. Versions follow [Semantic Versioning](https://semv
 ### Changed
 - **Volume:** a bubble over the slider shows the level while you drag it, and the speaker's sound waves fade in one by one as it rises, with a cross when muted.
 - **Sharper small covers:** the round covers on mixes, song rows and the player are decoded at the size they're shown, so their edges are smooth instead of jagged.
+- **Smoother seek bar:** the playhead glides as the song plays instead of stepping once a second.
+- **Song changes:** the player's cover fades in when it arrives, not only the title.
+- **Search:** soft placeholder cards hold the top results' place while searching, so the songs below don't jump when they arrive, and the results fade in.
+- **Lyrics** settle on the current line more gently.
+- **New sound effects:** softer and more natural, like a wooden mallet and a quiet tick instead of synth bleeps, varying a little each time. The equalizer's dots no longer slide in pitch. Turn them all off in Settings → Sound effects.
+- **A more polished Christmas icon:** a night sky with an aurora, pines behind the hill, bulb lights on a sagging wire and a snug Santa hat.
 - **New screenshots** in the README, with Tonal 0.11 and 0.12 side by side.
 
 ## 0.12.1 - 2026-12-13

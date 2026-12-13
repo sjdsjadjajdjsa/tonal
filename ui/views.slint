@@ -180,7 +180,7 @@ export component LyricsView inherits Rectangle {
         visible: !root.empty;
         width: root.width;
         height: root.height;
-        animate content-y { duration: 420ms; easing: ease-in-out; }
+        animate content-y { duration: Motion.on ? 520ms : 0ms; easing: Ease.arrive; }
         scrolled => {
             root.following = false;
             resume.running = false;

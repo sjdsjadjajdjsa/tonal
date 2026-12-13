@@ -305,9 +305,9 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
                 ),
                 (
                     "sounds",
-                    "Interface sounds",
+                    "Sound effects",
                     s.sounds.to_string(),
-                    "Soft sounds for presets, likes and adding songs.",
+                    "Soft taps for likes, the equalizer and adding songs. Turn off to mute them all.",
                     "toggle",
                     false,
                 ),
