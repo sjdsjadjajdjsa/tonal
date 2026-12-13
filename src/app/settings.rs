@@ -176,15 +176,110 @@ impl Controller {
                     State::Failed
                 }
             };
-            match &state {
-                State::Available { version, .. } => this.status(format!(
-                    "Tonal {version} is out · Settings, Updates to install it"
-                )),
+            log::info!("Update check: {state:?}");
+            let found = state.clone();
+            update::set_state(state);
+            this.refresh_settings();
+            match found {
+                State::Available { version, url } => this.update_notice(version, url, quiet),
                 State::Current if !quiet => this.status("Tonal is up to date"),
                 _ => {}
             }
-            update::set_state(state);
-            this.refresh_settings();
+        });
+    }
+
+    /// The notice that a new version is out. Closing it keeps it away for a few days
+    /// on its own, but checking by hand always shows it.
+    fn update_notice(&self, version: String, url: Option<String>, quiet: bool) {
+        use super::notices::{Action, Notice, icons};
+        let now = crate::library::now_ms();
+        {
+            let s = self.state.lock();
+            let snoozed = s.settings.update_skipped == version
+                && now - s.settings.update_skipped_at < UPDATE_SNOOZE_MS;
+            if quiet && snoozed {
+                return;
+            }
+        }
+        let notes = crate::integrations::update::notes();
+        let (button, body) = if url.is_some() {
+            (
+                "Install",
+                "Install it now and Tonal restarts on the new version.",
+            )
+        } else {
+            ("Download", "Get it from the download page.")
+        };
+        let mut notice = Notice::new("update", icons::DOWNLOAD, format!("Tonal {version} is out"))
+            .body(body)
+            .primary(button, Action::InstallUpdate)
+            .on_close(Action::SkipUpdate(version.clone()));
+        if !notes.is_empty() {
+            notice = notice.secondary(
+                "What's new",
+                Action::ShowNotes {
+                    heading: format!("What's new in {version}"),
+                    notes,
+                    install: Some(version),
+                },
+            );
+        }
+        self.notify(notice);
+    }
+
+    /// Release notes in a dialog, with a button to install when `install` names
+    /// the version that's out.
+    pub(super) fn show_notes(&self, heading: String, notes: String, install: Option<String>) {
+        let confirm = install.map(|v| format!("Install {v}")).unwrap_or_default();
+        self.ui(move |w| {
+            w.set_dialog_heading(heading.into());
+            w.set_dialog_value(notes.into());
+            w.set_dialog_confirm(confirm.into());
+            w.set_dialog("notes".into());
+        });
+    }
+
+    /// After an update, once: a notice offering what changed in this version.
+    pub(super) fn whats_new(&self) {
+        use crate::integrations::update::{self, VERSION};
+        let seen = self.state.lock().settings.seen_version.clone();
+        // Versions before 0.12 didn't keep this, so anyone with plays has updated.
+        let updated = if seen.is_empty() {
+            self.library.listening().0 > 0
+        } else {
+            update::newer(VERSION, &seen)
+        };
+        if seen != VERSION {
+            self.state.lock().settings.seen_version = VERSION.into();
+            self.save_settings();
+        }
+        if !updated {
+            return;
+        }
+        let this = self.clone();
+        tokio::spawn(async move {
+            use super::notices::{Action, Notice, icons};
+            let notes = match update::notes_for(VERSION).await {
+                Ok(notes) if !notes.is_empty() => notes,
+                Ok(_) => return,
+                Err(e) => return log::warn!("Release notes: {e:#}"),
+            };
+            this.notify(
+                Notice::new(
+                    "whats-new",
+                    icons::SPARKLE,
+                    format!("Tonal is now {VERSION}"),
+                )
+                .body("See what changed in this update.")
+                .primary(
+                    "What's new",
+                    Action::ShowNotes {
+                        heading: format!("What's new in {VERSION}"),
+                        notes,
+                        install: None,
+                    },
+                ),
+            );
         });
     }
 
@@ -201,6 +296,7 @@ impl Controller {
             return;
         };
         update::set_state(State::Installing);
+        self.unnotify("update");
         self.refresh_settings();
         self.status(format!("Installing Tonal {version}…"));
         let this = self.clone();
@@ -277,6 +373,9 @@ pub fn parse_color(value: &str) -> Option<slint::Color> {
         rgb as u8,
     ))
 }
+
+/// How long closing the update notice keeps it away: three days.
+const UPDATE_SNOOZE_MS: i64 = 3 * 24 * 60 * 60 * 1000;
 
 #[cfg(test)]
 mod tests {

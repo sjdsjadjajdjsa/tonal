@@ -231,13 +231,17 @@ fn update_row() -> (String, String, String) {
 pub fn settings(s: &Settings) -> Vec<SettingRow> {
     let (outputs, output) = outputs(&s.audio_device);
     let (update_label, update_button, update_hint) = update_row();
+    let notes_hint = format!(
+        "What changed in Tonal {}.",
+        crate::integrations::update::VERSION
+    );
     let dirs = s
         .music_dirs
         .iter()
         .map(|p| p.to_string_lossy())
         .collect::<Vec<_>>()
         .join(";");
-    let sections: [(&str, Vec<Field>); 7] = [
+    let sections: [(&str, Vec<Field>); 8] = [
         (
             "Playback",
             vec![
@@ -524,6 +528,51 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
                 "action",
                 false,
             )],
+        ),
+        (
+            "About",
+            vec![
+                (
+                    "about:github",
+                    "Source code",
+                    "Star on GitHub".into(),
+                    "Tonal is free and open source. A star helps other people find it.",
+                    "action",
+                    false,
+                ),
+                (
+                    "about:follow",
+                    "Made by sjdsjadjajdjsa",
+                    "Follow".into(),
+                    "More projects on GitHub.",
+                    "action",
+                    false,
+                ),
+                (
+                    "about:site",
+                    "Website",
+                    "Open".into(),
+                    "tonalplayer.com",
+                    "action",
+                    false,
+                ),
+                (
+                    "about:notes",
+                    "What's new",
+                    "Release notes".into(),
+                    &notes_hint,
+                    "action",
+                    false,
+                ),
+                (
+                    "about:credits",
+                    "Built with",
+                    "Licenses".into(),
+                    "mpv, yt-dlp, Slint, LRCLIB, Inter and more.",
+                    "action",
+                    false,
+                ),
+            ],
         ),
     ];
     let mut rows = Vec::new();

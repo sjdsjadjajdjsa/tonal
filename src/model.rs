@@ -240,6 +240,16 @@ pub struct Settings {
     pub playlist_themes: std::collections::BTreeMap<i64, crate::scenes::Preset>,
     /// How strongly the waves flash on a drum hit: Off, Soft or Strong.
     pub beat_flash: String,
+    /// The version whose update notice was closed, and when (ms since the epoch).
+    pub update_skipped: String,
+    pub update_skipped_at: i64,
+    /// The last version that ran, so an update can show what's new once.
+    pub seen_version: String,
+    /// The "Enjoying Tonal?" card: how often it showed, when last, and whether
+    /// it's done for good.
+    pub star_card_shown: u32,
+    pub star_card_at: i64,
+    pub star_card_done: bool,
 }
 
 impl Default for Settings {
@@ -289,6 +299,12 @@ impl Default for Settings {
             saved_themes: Vec::new(),
             playlist_themes: Default::default(),
             beat_flash: "Soft".into(),
+            update_skipped: String::new(),
+            update_skipped_at: 0,
+            seen_version: String::new(),
+            star_card_shown: 0,
+            star_card_at: 0,
+            star_card_done: false,
         }
     }
 }

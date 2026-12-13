@@ -28,6 +28,7 @@ pub struct State {
     pub restore_position: Option<f64>,
     pub muted_from: Option<f64>,
     pub toast: u64,
+    pub notices: super::notices::Notices,
     pub warned_youtube_runtime: bool,
     /// When each song last got a YouTube retry. A retry that plays leaves the
     /// song on YouTube, so a later failure may try YouTube again, but not in a
@@ -68,6 +69,7 @@ impl State {
             restore_position: None,
             muted_from: None,
             toast: 0,
+            notices: Default::default(),
             warned_youtube_runtime: false,
             youtube_retried: Default::default(),
             swapped: Default::default(),

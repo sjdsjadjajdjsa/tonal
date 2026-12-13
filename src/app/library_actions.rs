@@ -256,6 +256,16 @@ impl Controller {
     pub fn dialog(&self, kind: &str, value: &str) {
         let id = self.state.lock().playlist;
         match kind {
+            "notes" => {
+                self.ui(|w| w.set_dialog("".into()));
+                match value {
+                    "INSTALL" => self.update_tonal(),
+                    "GITHUB" => {
+                        let _ = open::that(crate::integrations::update::PAGE);
+                    }
+                    _ => {}
+                }
+            }
             "create" if !value.trim().is_empty() => {
                 if let Some(id) = self.result(self.library.create_playlist(value.trim(), None)) {
                     self.refresh_playlists();

@@ -10,7 +10,8 @@ import { NowPlayingView } from "now-playing.slint";
 import { ThemesView, ThemeStudio, ThemeCard, PaletteRow } from "themes.slint";
 
 import { WaveLook } from "visualizer.slint";
-export { PaletteItem, TrackRow, PlaylistRow, SettingRow, LyricRow, CardRow, Theme, ThemeStudio, ThemeCard, PaletteRow, WaveLook, Motion }
+import { Notices, Notice } from "notices.slint";
+export { Notice, PaletteItem, TrackRow, PlaylistRow, SettingRow, LyricRow, CardRow, Theme, ThemeStudio, ThemeCard, PaletteRow, WaveLook, Motion }
 
 export component AppWindow inherits Window {
     in property <string> window-title: "Tonal";
@@ -45,6 +46,8 @@ export component AppWindow inherits Window {
     in-out property <string> page: "Home";
     in property <string> heading: "Home";
     in-out property <string> status;
+    in property <[Notice]> notices;
+    callback notice-action(int, string);
     in property <bool> loading;
     in property <bool> playlist-view;
     in property <bool> playlist-themed;
@@ -79,6 +82,7 @@ export component AppWindow inherits Window {
     in-out property <string> dialog;
     in-out property <string> dialog-heading;
     in-out property <string> dialog-value;
+    in property <string> dialog-confirm;
     in-out property <int> source;
     in-out property <int> home-tab;
     in-out property <int> search-focus;
@@ -883,6 +887,15 @@ export component AppWindow inherits Window {
         }
     }
 
+    if !root.mini: Notices {
+        width: min(360px, root.width - 48px);
+        x: root.width - self.width - 20px;
+        y: root.titlebar-inset + 20px;
+        height: root.height - 96px - 16px - self.y;
+        notices: root.notices;
+        act(id, which) => { root.notice-action(id, which); }
+    }
+
     if root.palette-open && !root.mini: Palette {
         width: root.width;
         height: root.height;
@@ -901,6 +914,7 @@ export component AppWindow inherits Window {
         kind: root.dialog;
         heading: root.dialog-heading;
         value <=> root.dialog-value;
+        confirm: root.dialog-confirm;
         dismiss => { root.dialog = ""; }
         submit(v) => { root.dialog-submit(v); }
     }

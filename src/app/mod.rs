@@ -7,6 +7,7 @@ mod equalizer;
 mod integrations;
 mod library_actions;
 mod models;
+mod notices;
 mod now_playing;
 mod palette;
 mod playback;
@@ -160,6 +161,7 @@ pub fn run() -> anyhow::Result<()> {
         .global::<crate::WaveLook>()
         .set_flash(models::flash(&settings.beat_flash));
     window.set_playlists(ModelRc::new(VecModel::<PlaylistRow>::default()));
+    window.set_notices(ModelRc::new(VecModel::<crate::Notice>::default()));
     window.set_settings(ModelRc::new(VecModel::<SettingRow>::from(
         models::settings(&settings),
     )));
@@ -312,6 +314,8 @@ pub fn run() -> anyhow::Result<()> {
     window.on_add_playlist(move |id| c.add_playlist(id as i64));
     let c = app.clone();
     window.on_command(move |command| c.command(&command));
+    let c = app.clone();
+    window.on_notice_action(move |id, which| c.notice_action(id, &which));
     app.themes_init(&window);
     let c = app.clone();
     window
@@ -462,6 +466,16 @@ pub fn run() -> anyhow::Result<()> {
     slint::Timer::single_shot(std::time::Duration::from_secs(6), move || {
         c.update_check(true);
         c.sync_offline();
+        c.whats_new();
+        c.star_card();
+        // Tonal can stay open for weeks, so look again once a day.
+        let c = c.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
+                c.update_check(true);
+            }
+        });
     });
     #[cfg(feature = "debug-hooks")]
     debug::debug_hooks(&app, &window);

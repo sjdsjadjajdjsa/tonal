@@ -29,6 +29,11 @@ struct Meta {
 /// A day in milliseconds, the unit of the play and like times.
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
+/// Milliseconds since the epoch, the unit of the play and like times.
+pub fn now_ms() -> i64 {
+    now()
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -341,6 +346,15 @@ impl Library {
         tx.execute("INSERT INTO plays VALUES (?1,?2)", params![track.id, now()])?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// How many songs were ever played, and when the first one was (ms since the epoch).
+    pub fn listening(&self) -> (u64, Option<i64>) {
+        let conn = self.conn.lock();
+        conn.query_row("SELECT COUNT(*),MIN(played_at) FROM plays", [], |row| {
+            Ok((row.get::<_, i64>(0)?.max(0) as u64, row.get(1)?))
+        })
+        .unwrap_or((0, None))
     }
 
     pub fn recent(&self, limit: usize) -> anyhow::Result<Vec<Track>> {

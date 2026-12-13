@@ -7,6 +7,7 @@ use serde::Deserialize;
 use std::{path::PathBuf, process::Command, time::Duration};
 
 const LATEST: &str = "https://api.github.com/repos/sjdsjadjajdjsa/tonal/releases/latest";
+const TAGGED: &str = "https://api.github.com/repos/sjdsjadjajdjsa/tonal/releases/tags/v";
 pub const PAGE: &str = "https://github.com/sjdsjadjajdjsa/tonal/releases/latest";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -26,6 +27,8 @@ pub enum State {
 }
 
 static STATE: Mutex<State> = Mutex::new(State::Unknown);
+/// The release notes of the version last found, as plain text.
+static NOTES: Mutex<String> = Mutex::new(String::new());
 
 pub fn state() -> State {
     STATE.lock().clone()
@@ -35,9 +38,17 @@ pub fn set_state(state: State) {
     *STATE.lock() = state;
 }
 
+/// What's new in the version last found, or empty.
+pub fn notes() -> String {
+    NOTES.lock().clone()
+}
+
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
     assets: Vec<Asset>,
 }
 
@@ -98,6 +109,7 @@ pub async fn check() -> Result<State> {
     if !newer(&release.tag_name, &running()) {
         return Ok(State::Current);
     }
+    *NOTES.lock() = plain(release.body.as_deref().unwrap_or_default());
     let url = asset().and_then(|name| {
         release
             .assets
@@ -109,6 +121,67 @@ pub async fn check() -> Result<State> {
         version: release.tag_name.trim_start_matches('v').to_owned(),
         url,
     })
+}
+
+/// The release notes of `version` (like "0.12.0") as plain text.
+pub async fn notes_for(version: &str) -> Result<String> {
+    let release: Release = super::client()
+        .get(format!("{TAGGED}{version}"))
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(plain(release.body.as_deref().unwrap_or_default()))
+}
+
+/// Release notes are Markdown; the dialog shows text, so drop the marks a reader
+/// would otherwise see: headings, bold, links and list dashes.
+pub fn plain(markdown: &str) -> String {
+    let mut out = Vec::new();
+    for line in markdown.lines() {
+        let line = line.trim_end();
+        let trimmed = line.trim_start();
+        let text = if let Some(rest) = trimmed.strip_prefix('#') {
+            rest.trim_start_matches('#').trim().to_owned()
+        } else if let Some(rest) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
+            format!("• {rest}")
+        } else {
+            line.to_owned()
+        };
+        let text = unlink(&text.replace("**", "").replace('`', ""));
+        if text.is_empty() && out.last().is_none_or(|l: &String| l.is_empty()) {
+            continue;
+        }
+        out.push(text);
+    }
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    out.join("\n")
+}
+
+/// `[text](url)` becomes `text`.
+fn unlink(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        let Some(close) = rest[open..].find("](").map(|i| open + i) else {
+            break;
+        };
+        let Some(end) = rest[close..].find(')').map(|i| close + i) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        out.push_str(&rest[open + 1..close]);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Downloads `url` and puts it in place of this install. Once it returns, quit Tonal:
@@ -257,6 +330,15 @@ mod tests {
         assert!(!newer("v0.5.1", "0.5.1"));
         assert!(!newer("v0.5.0", "0.5.1"));
         assert!(!newer("nightly", "0.5.1"));
+    }
+
+    #[test]
+    fn release_notes_read_as_text() {
+        let md = "## What's new\n\n- **Glass** panels, see [the site](https://tonalplayer.com)\n* Fixes `mpv` restarts\n\n\n### Thanks\nEveryone\n\n";
+        assert_eq!(
+            plain(md),
+            "What's new\n\n• Glass panels, see the site\n• Fixes mpv restarts\n\nThanks\nEveryone"
+        );
     }
 
     #[test]

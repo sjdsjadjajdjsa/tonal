@@ -1,4 +1,5 @@
 import { Theme, Icons, Label, Icon, Button, TextField, IconButton, Motion, Ease } from "theme.slint";
+import { ScrollView } from "scroll.slint";
 
 export struct PaletteItem {
     title: string,
@@ -123,6 +124,8 @@ export component Dialog inherits Rectangle {
     in property <string> kind;
     in property <string> heading;
     in-out property <string> value;
+    /// The main button on release notes, like "Install 0.12.0"; empty shows Done.
+    in property <string> confirm;
     private property <bool> copied;
     callback submit(string);
     callback dismiss;
@@ -168,7 +171,18 @@ export component Dialog inherits Rectangle {
                 font-size: 12.5px;
                 color: Theme.muted;
             }
-            if root.kind != "delete": HorizontalLayout {
+            if root.kind == "notes": ScrollView {
+                height: min(notes.preferred-height, 340px);
+                content-height: notes.preferred-height;
+                notes := Label {
+                    width: parent.width - 14px;
+                    text: root.value;
+                    wrap: word-wrap;
+                    font-size: 13px;
+                    color: Theme.muted;
+                }
+            }
+            if root.kind != "delete" && root.kind != "notes": HorizontalLayout {
                 spacing: 8px;
                 field := TextField {
                     text <=> root.value;
@@ -190,9 +204,17 @@ export component Dialog inherits Rectangle {
             HorizontalLayout {
                 alignment: end;
                 spacing: 8px;
-                Button { text: "Cancel"; clicked => { root.dismiss(); } }
+                if root.kind == "notes": Button { text: "View on GitHub"; icon: Icons.link; clicked => { root.submit("GITHUB"); } }
+                if root.kind == "notes": Button {
+                    text: root.confirm != "" ? root.confirm : "Done";
+                    primary: true;
+                    clicked => {
+                        if root.confirm != "" { root.submit("INSTALL"); } else { root.dismiss(); }
+                    }
+                }
+                if root.kind != "notes": Button { text: "Cancel"; clicked => { root.dismiss(); } }
                 if root.kind == "delete": Button { text: "Delete"; danger: true; clicked => { root.submit("DELETE"); } }
-                if root.kind != "delete": Button {
+                if root.kind != "delete" && root.kind != "notes": Button {
                     text: root.kind == "import" ? "Import" : root.kind == "create" ? "Create" : root.kind == "theme-code" ? "Load" : "Save";
                     primary: true;
                     clicked => { root.submit(root.value); }
