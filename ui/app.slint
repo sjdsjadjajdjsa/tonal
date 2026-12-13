@@ -57,6 +57,58 @@ export component AppWindow inherits Window {
     out property <length> gap: 10px;
     /// "Good morning" and so on, by the clock (src/app/mod.rs).
     in property <string> greeting: "Welcome back";
+    /// The menus go in the system's menu bar (macOS, Windows); elsewhere Slint would
+    /// draw them inside the window, so they're left out.
+    in property <bool> native-menu;
+    /// Where the floating panels are, for the frosted glass cut to their shapes.
+    out property <length> frost-sidebar-w: root.mini ? 0px : root.slim ? 68px : 232px;
+    out property <length> frost-bar-x: bar.x;
+    out property <length> frost-bar-y: bar.y;
+    out property <length> frost-bar-w: bar.width;
+    out property <length> frost-bar-h: bar.height;
+    out property <length> frost-side-w: (root.panel != "" || root.now-panel) && !root.now-open && !root.mini ? root.side-width : 0px;
+    callback frost-reshape();
+    changed frost-sidebar-w => { root.frost-reshape(); }
+    changed frost-bar-y => { root.frost-reshape(); }
+    changed frost-bar-w => { root.frost-reshape(); }
+    changed frost-side-w => { root.frost-reshape(); }
+    in-out property <bool> shortcuts-open;
+
+    if root.native-menu: MenuBar {
+        Menu {
+            title: "Tonal";
+            MenuItem { title: "About Tonal"; activated => { root.go-page("Settings"); } }
+            MenuItem { title: "Check for Updates…"; activated => { root.command("update"); } }
+            MenuSeparator { }
+            MenuItem { title: "Settings…"; activated => { root.go-page("Settings"); } }
+            MenuItem { title: "Themes"; activated => { root.go-page("Themes"); } }
+        }
+        Menu {
+            title: "Playback";
+            MenuItem { title: "Play / Pause"; activated => { root.command("toggle"); } }
+            MenuItem { title: "Next"; activated => { root.command("next"); } }
+            MenuItem { title: "Previous"; activated => { root.command("previous"); } }
+            MenuSeparator { }
+            MenuItem { title: "Like"; activated => { root.command("like"); } }
+            MenuItem { title: "Shuffle"; activated => { root.command("shuffle"); } }
+            MenuItem { title: "Repeat"; activated => { root.command("repeat"); } }
+            MenuItem { title: "Refresh Autoplay"; activated => { root.command("autoplay-refresh"); } }
+        }
+        Menu {
+            title: "View";
+            MenuItem { title: "Home"; activated => { root.go-page("Home"); } }
+            MenuItem { title: "Search"; activated => { root.go-page("Search"); root.focus-search(); } }
+            MenuItem { title: "Liked Songs"; activated => { root.go-page("Liked songs"); } }
+            MenuSeparator { }
+            MenuItem { title: "Now Playing"; activated => { root.command("now"); } }
+            MenuItem { title: "Queue"; activated => { root.command("queue"); } }
+            MenuItem { title: "Lyrics"; activated => { root.command("lyrics"); } }
+            MenuItem { title: "Equalizer"; activated => { root.command("eq"); } }
+            MenuItem { title: "Mini Player"; activated => { root.command("mini"); } }
+            MenuSeparator { }
+            MenuItem { title: "Keyboard Shortcuts"; activated => { root.shortcuts-open = true; } }
+        }
+    }
     /// The now playing panel beside the page: on wide windows, while a song is on
     /// and no other panel is open.
     in property <image> now-panel-art;
@@ -306,33 +358,16 @@ export component AppWindow inherits Window {
         source: ThemeStudio.image;
         image-fit: fill;
     }
-    // Frosted glass behind each floating panel: the scene blurred, cut to its shape.
-    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini: Rectangle {
-        x: root.gap;
-        y: root.gap;
-        width: root.slim ? 68px : 232px;
-        height: bar.y - root.gap * 2;
-        border-radius: 16px;
-        clip: true;
-        Image { x: -parent.x; y: -parent.y; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
-    }
-    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini: Rectangle {
-        x: bar.x;
-        y: bar.y;
-        width: bar.width;
-        height: bar.height;
-        border-radius: 22px;
-        clip: true;
-        Image { x: -parent.x; y: -parent.y; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
-    }
-    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini && (root.panel != "" || root.now-panel) && !root.now-open: Rectangle {
-        x: root.width - root.gap - root.side-width;
-        y: root.gap;
-        width: root.side-width;
-        height: bar.y - root.gap * 2;
-        border-radius: 16px;
-        clip: true;
-        Image { x: -parent.x; y: -parent.y; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
+    // Frosted glass behind the floating panels: the scene blurred, with the panels'
+    // rounded shapes cut into the picture itself (src/app/themes.rs `frost_mask`), as
+    // the software renderer clips only to square boxes.
+    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini: Image {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        source: ThemeStudio.frost;
+        image-fit: fill;
     }
     forward-focus: keys;
     keys := FocusScope {

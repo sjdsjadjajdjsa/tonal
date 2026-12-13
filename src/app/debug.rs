@@ -273,9 +273,18 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
     if std::env::var_os("TONAL_DEBUG_RESCAN").is_some() {
         app.command("rescan");
     }
+    // "1240x780": the window at that size, for checking layouts.
+    if let Some((w, h)) = std::env::var("TONAL_DEBUG_SIZE")
+        .ok()
+        .and_then(|v| v.split_once('x').map(|(w, h)| (w.parse::<f32>(), h.parse::<f32>())))
+        .and_then(|(w, h)| Some((w.ok()?, h.ok()?)))
+    {
+        window.window().set_size(slint::LogicalSize::new(w, h));
+    }
     if let Ok(view) = std::env::var("TONAL_DEBUG_VIEW") {
         match view.as_str() {
             "home" => app.load_page("Home"),
+            "search" => app.go(super::browse::Nav::Page("Search".into())),
             "mini" | "queue" | "lyrics" | "eq" => app.command(&view),
             "settings" => app.load_page("Settings"),
             "themes" => app.load_page("Themes"),

@@ -140,9 +140,10 @@ export component PlayerBar inherits Rectangle {
         visible: !root.mini && !root.floating;
     }
 
+    // Kept clear of the pill's rounded ends: the renderer clips to square boxes.
     if root.waves: Waves {
-        x: 0;
-        width: root.width;
+        x: root.floating && !root.mini ? 22px : 0px;
+        width: root.width - self.x * 2;
         y: root.height - self.height;
         height: root.wave-height;
         back: root.wave-back;

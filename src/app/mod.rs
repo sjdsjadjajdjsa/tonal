@@ -177,6 +177,7 @@ pub fn run() -> anyhow::Result<()> {
     window.set_album_colors(settings.album_colors);
     window.set_ambient_on(settings.ambient);
     window.set_greeting(greeting().into());
+    window.set_native_menu(cfg!(any(target_os = "macos", windows)));
     settings::apply_festive(&window, settings.festive);
     window.global::<crate::Motion>().set_on(settings.motion);
     window
@@ -345,6 +346,12 @@ pub fn run() -> anyhow::Result<()> {
     window.on_command(move |command| c.command(&command));
     let c = app.clone();
     window.on_notice_action(move |id, which| c.notice_action(id, &which));
+    let weak = window.as_weak();
+    window.on_frost_reshape(move || {
+        if let Some(w) = weak.upgrade() {
+            themes::reshape_frost(&w);
+        }
+    });
     let c = app.clone();
     window.on_suggest(move |query| c.suggest(query.to_string()));
     let c = app.clone();
