@@ -414,6 +414,22 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
                     false,
                 ),
                 (
+                    "ambient",
+                    "Album backdrop",
+                    s.ambient.to_string(),
+                    "On the Classic look, a soft blur of the cover fills the window.",
+                    "toggle",
+                    false,
+                ),
+                (
+                    "festive",
+                    "Holiday icon",
+                    s.festive.to_string(),
+                    "A Christmas icon all through December.",
+                    "toggle",
+                    false,
+                ),
+                (
                     "motion",
                     "Animations",
                     s.motion.to_string(),

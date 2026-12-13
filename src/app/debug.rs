@@ -192,6 +192,22 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
         window.set_duration(200.0);
         window.set_position(80.0);
         window.set_paused(false);
+        // A picture to stand in for the song's cover: its backdrop and artwork.
+        if let Ok(art) = std::env::var("TONAL_DEBUG_ART") {
+            let weak = window.as_weak();
+            tokio::spawn(async move {
+                let backdrop = crate::artwork::ambient(&art).await;
+                let cover = crate::artwork::load(&art, 128).await.ok();
+                let _ = weak.upgrade_in_event_loop(move |w| {
+                    if let Some(b) = backdrop {
+                        w.set_ambient(slint::Image::from_rgb8(b));
+                    }
+                    if let Some(c) = cover {
+                        w.set_now_art(slint::Image::from_rgba8(c));
+                    }
+                });
+            });
+        }
     }
     if let Ok(file) = std::env::var("TONAL_DEBUG_DEMO") {
         demo_library(app.clone(), file);

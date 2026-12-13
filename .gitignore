@@ -7,3 +7,6 @@
 /packaging/aur/*/*.tar.*
 /public
 .DS_Store
+
+# Intermediate of packaging/scenes/christmas.py (19 MB); the JPEG it renders is kept.
+packaging/scenes/christmas.svg

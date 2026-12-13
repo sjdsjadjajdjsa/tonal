@@ -11,6 +11,7 @@ import { ThemesView, ThemeStudio, ThemeCard, PaletteRow } from "themes.slint";
 
 import { WaveLook } from "visualizer.slint";
 import { Notices, Notice } from "notices.slint";
+import { Ambient } from "ambient.slint";
 export { Notice, PaletteItem, TrackRow, PlaylistRow, SettingRow, LyricRow, CardRow, Theme, ThemeStudio, ThemeCard, PaletteRow, WaveLook, Motion }
 
 export component AppWindow inherits Window {
@@ -18,7 +19,9 @@ export component AppWindow inherits Window {
     in property <length> titlebar-inset: 0px;
     callback start-drag();
     title: root.window-title;
-    icon: @image-url("icon.png");
+    /// December: the Christmas icon (src/app/season.rs).
+    in property <bool> festive;
+    icon: root.festive ? @image-url("icon-christmas.png") : @image-url("icon.png");
     preferred-width: 1240px;
     preferred-height: 780px;
     min-width: root.mini ? 340px : 940px;
@@ -47,6 +50,9 @@ export component AppWindow inherits Window {
     in property <string> heading: "Home";
     in-out property <string> status;
     in property <[Notice]> notices;
+    /// The Classic look's album backdrop (src/artwork.rs `ambient`).
+    in property <image> ambient;
+    in property <bool> ambient-on: true;
     callback notice-action(int, string);
     in property <bool> loading;
     in property <bool> playlist-view;
@@ -247,6 +253,11 @@ export component AppWindow inherits Window {
         }
     }
 
+    if !ThemeStudio.on && root.ambient-on: Ambient {
+        width: root.width;
+        height: root.height;
+        source: root.ambient;
+    }
     if ThemeStudio.on: Image {
         x: 0;
         y: 0;

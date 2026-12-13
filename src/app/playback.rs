@@ -6,6 +6,41 @@ use crate::{
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 impl Controller {
+    /// The album backdrop for the song with `id`; the last one stays until this is
+    /// ready, so changing songs fades from one cover to the next. A song with the
+    /// same cover keeps the backdrop as it is.
+    pub(super) fn load_ambient(&self, url: Option<String>, id: String) {
+        {
+            let mut s = self.state.lock();
+            if !s.settings.ambient || s.ambient_url == url {
+                return;
+            }
+            s.ambient_url = url.clone();
+        }
+        let Some(url) = url else {
+            return self.ui(|w| w.set_ambient(slint::Image::default()));
+        };
+        let this = self.clone();
+        tokio::spawn(async move {
+            let pixels = crate::artwork::ambient(&url).await;
+            let check = this.state.clone();
+            this.ui(move |w| {
+                let mut s = check.lock();
+                if !s.current.as_ref().is_some_and(|t| t.id == id) {
+                    return;
+                }
+                match pixels {
+                    Some(pixels) => w.set_ambient(slint::Image::from_rgb8(pixels)),
+                    // No backdrop rather than the last song's.
+                    None => {
+                        s.ambient_url = None;
+                        w.set_ambient(slint::Image::default());
+                    }
+                }
+            });
+        });
+    }
+
     pub fn playable(&self, tracks: &mut [Track]) {
         for t in tracks {
             if let Some(path) = self.library.download_path(&t.id).filter(|p| p.is_file()) {
@@ -168,9 +203,15 @@ impl Controller {
                     w.set_now_album(has_album);
                     w.set_now_liked(liked);
                     w.set_now_art(slint::Image::default());
+                    if !has_track {
+                        w.set_ambient(slint::Image::default());
+                    }
                     w.set_lyric_index(-1);
                     models::update(w.get_lyrics(), models::lyrics(None, None));
                 });
+                if track.is_none() {
+                    self.state.lock().ambient_url = None;
+                }
                 if let Some(t) = track {
                     self.result(self.library.record_play(&t));
                     self.result(self.library.upsert_tracks(std::slice::from_ref(&t)));
@@ -189,6 +230,7 @@ impl Controller {
                             });
                         }
                     });
+                    self.load_ambient(t.artwork_url.clone(), t.id.clone());
                     let this = self.clone();
                     let playing = t.clone();
                     tokio::spawn(async move {

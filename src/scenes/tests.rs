@@ -12,6 +12,18 @@ fn share_codes_round_trip_and_reject_junk() {
 }
 
 #[test]
+fn share_codes_keep_palette_numbers_from_before_christmas() {
+    // Album was 18 and your own colours 19 before Christmas joined after them.
+    assert_eq!(palette_code(ALBUM), 18);
+    assert_eq!(palette_code(CUSTOM), 19);
+    assert_eq!(palette_code("Christmas"), 20);
+    assert_eq!(palette_from_code(18, "tonal2"), Some(ALBUM));
+    assert_eq!(palette_from_code(19, "tonal2"), Some(CUSTOM));
+    assert_eq!(palette_from_code(19, "tonal1"), None);
+    assert_eq!(palette_from_code(20, "tonal2"), Some("Christmas"));
+}
+
+#[test]
 fn album_palette_follows_the_cover() {
     let look = Preset {
         palette: ALBUM.into(),

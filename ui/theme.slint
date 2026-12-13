@@ -374,6 +374,8 @@ export component Scrubber inherits Rectangle {
             viewbox-height: root.height / 1px;
             stroke: root.fill;
             stroke-width: root.thick;
+            // Round ends overlap the next hump, so no seam shows where they meet.
+            stroke-line-cap: round;
             fill: transparent;
             MoveTo { x: 0; y: root.mid / 1px; }
             QuadraticTo {

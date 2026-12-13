@@ -21,6 +21,9 @@ pub enum Action {
         notes: String,
         confirm: Option<String>,
     },
+    /// Puts on the built-in theme with this name. Looked up when pressed, as the
+    /// gallery's order changes with the month.
+    Theme(&'static str),
     /// Opens a page from the "Enjoying Tonal?" card, which then never shows again.
     OpenAndDone(&'static str),
 }
@@ -79,6 +82,7 @@ pub struct Notices {
 pub mod icons {
     pub const DOWNLOAD: &str = "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3";
     pub const SPARKLE: &str = "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z";
+    pub const SNOW: &str = "M12 2v20 M4.9 4.9l14.2 14.2 M2 12h20 M4.9 19.1L19.1 4.9 M9.5 3.5 12 6l2.5-2.5 M9.5 20.5 12 18l2.5 2.5 M3.5 9.5 6 12l-2.5 2.5 M20.5 9.5 18 12l2.5 2.5";
     pub const STAR: &str =
         "M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z";
 }
@@ -134,6 +138,30 @@ impl Controller {
                 .body("Tonal is free and open source. A star on GitHub helps other people find it.")
                 .primary("Star on GitHub", Action::OpenAndDone(REPO))
                 .secondary("Follow", Action::OpenAndDone(PROFILE)),
+        );
+    }
+
+    /// In December, once a year: the Christmas theme, for anyone not using it.
+    pub fn christmas_card(&self) {
+        use crate::scenes::season;
+        if !season::christmas() {
+            return;
+        }
+        let year = season::this_year();
+        {
+            let mut s = self.state.lock();
+            let wearing = s.settings.theme.scene == crate::scenes::Scene::Winter;
+            if s.settings.christmas_offered == year || wearing {
+                return;
+            }
+            s.settings.christmas_offered = year;
+        }
+        self.save_settings();
+        self.notify(
+            Notice::new("christmas", icons::SNOW, "It's Christmas season")
+                .body("Snow falling over a misty pine forest. Try the Christmas eve theme?")
+                .primary("Try it", Action::Theme("Christmas eve"))
+                .secondary("Not now", Action::Close),
         );
     }
 
@@ -237,6 +265,11 @@ impl Controller {
                 notes,
                 confirm,
             } => self.show_notes(version, notes, confirm),
+            Action::Theme(name) => {
+                if let Some(i) = crate::scenes::gallery().iter().position(|l| l.name == name) {
+                    self.theme_action("apply", &format!("g:{i}"));
+                }
+            }
             Action::OpenAndDone(url) => {
                 self.state.lock().settings.star_card_done = true;
                 self.save_settings();

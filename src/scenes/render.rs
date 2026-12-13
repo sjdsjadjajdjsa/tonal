@@ -1,6 +1,9 @@
 //! Frames for the app window, as Slint pixel buffers.
 use super::draw::{self, Canvas};
-use super::{Audio, Preset, Scene, Style, canvas_size, detail, media, paint_look, upscale};
+use super::{
+    Audio, Preset, Scene, Style, canvas_size, christmas, ctx_for, detail, media, paint_look,
+    upscale,
+};
 use slint::{Rgb8Pixel, Rgba8Pixel, SharedPixelBuffer};
 
 /// Keeps the scratch canvases between frames so a frame allocates only its output.
@@ -10,6 +13,8 @@ pub struct Renderer {
     back: Canvas,
     haze: Canvas,
     frame: u32,
+    /// The Christmas scene's still part, kept at full size between frames.
+    winter: christmas::Still,
 }
 
 pub struct Frame {
@@ -27,6 +32,15 @@ impl Renderer {
         size: (u32, u32),
     ) -> Frame {
         let (w, h) = (size.0.max(1), size.1.max(1));
+        // Christmas draws at full size; crossfades into or out of it use the small canvas.
+        if look.scene == Scene::Winter && from.is_none() {
+            let ctx = ctx_for(look, time, audio);
+            let Self { winter, haze, .. } = self;
+            let (image, frost) = winter.frame(look, &ctx, (w, h), |small| {
+                frost_from(haze, small, w / 2, h / 2)
+            });
+            return Frame { image, frost };
+        }
         let fine = from.map_or(1.0, |(old, _)| detail(old.scene));
         let (cw, ch) = canvas_size(w, h, detail(look.scene).min(fine));
         self.front.resize(cw, ch);
@@ -78,39 +92,44 @@ impl Renderer {
 
     /// The frame blurred and lifted, for glass panels to show what is behind them.
     fn frost(&mut self, w: u32, h: u32) -> SharedPixelBuffer<Rgb8Pixel> {
-        let (fw, fh) = ((self.front.w / 4).max(8), (self.front.h / 4).max(6));
-        self.haze.resize(fw, fh);
-        for y in 0..fh {
-            for x in 0..fw {
-                let mut sum = [0.0f32; 3];
-                for dy in 0..4 {
-                    for dx in 0..4 {
-                        let sx = (x * 4 + dx).min(self.front.w - 1);
-                        let sy = (y * 4 + dy).min(self.front.h - 1);
-                        sum = draw::add(sum, self.front.px[sy * self.front.w + sx], 1.0 / 16.0);
-                    }
-                }
-                self.haze.px[y * fw + x] = sum;
-            }
-        }
-        for _ in 0..2 {
-            blur(&mut self.haze);
-        }
-        for p in self.haze.px.iter_mut() {
-            *p = draw::mix(*p, [1.0; 3], 0.07);
-        }
-        let mut out = SharedPixelBuffer::<Rgb8Pixel>::new(w.max(1), h.max(1));
-        upscale(
-            &self.haze,
-            out.make_mut_bytes(),
-            w.max(1) as usize,
-            h.max(1) as usize,
-            3,
-            0.0,
-            0,
-        );
-        out
+        frost_from(&mut self.haze, &self.front, w, h)
     }
+}
+
+/// `src` blurred and lifted into a `w` by `h` image, using `haze` as scratch.
+fn frost_from(haze: &mut Canvas, src: &Canvas, w: u32, h: u32) -> SharedPixelBuffer<Rgb8Pixel> {
+    let (fw, fh) = ((src.w / 4).max(8), (src.h / 4).max(6));
+    haze.resize(fw, fh);
+    for y in 0..fh {
+        for x in 0..fw {
+            let mut sum = [0.0f32; 3];
+            for dy in 0..4 {
+                for dx in 0..4 {
+                    let sx = (x * 4 + dx).min(src.w - 1);
+                    let sy = (y * 4 + dy).min(src.h - 1);
+                    sum = draw::add(sum, src.px[sy * src.w + sx], 1.0 / 16.0);
+                }
+            }
+            haze.px[y * fw + x] = sum;
+        }
+    }
+    for _ in 0..2 {
+        blur(haze);
+    }
+    for p in haze.px.iter_mut() {
+        *p = draw::mix(*p, [1.0; 3], 0.07);
+    }
+    let mut out = SharedPixelBuffer::<Rgb8Pixel>::new(w.max(1), h.max(1));
+    upscale(
+        haze,
+        out.make_mut_bytes(),
+        w.max(1) as usize,
+        h.max(1) as usize,
+        3,
+        0.0,
+        0,
+    );
+    out
 }
 
 fn blur(c: &mut Canvas) {

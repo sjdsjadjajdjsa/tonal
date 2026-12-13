@@ -29,6 +29,8 @@ pub struct State {
     pub muted_from: Option<f64>,
     pub toast: u64,
     pub notices: super::notices::Notices,
+    /// The cover behind the album backdrop, so songs from one album keep it.
+    pub ambient_url: Option<String>,
     /// The release page for the notes dialog's "View on GitHub".
     pub notes_page: String,
     pub warned_youtube_runtime: bool,
@@ -73,6 +75,7 @@ impl State {
             toast: 0,
             notices: Default::default(),
             notes_page: String::new(),
+            ambient_url: None,
             warned_youtube_runtime: false,
             youtube_retried: Default::default(),
             swapped: Default::default(),

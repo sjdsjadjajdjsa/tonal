@@ -1,0 +1,50 @@
+import { Motion } from "theme.slint";
+
+/// The playing song's cover, blurred and dark, behind the whole window. A new cover
+/// fades in over the old one; with none, the old one fades away.
+export component Ambient inherits Rectangle {
+    in property <image> source;
+    private property <image> old;
+    private property <image> shown;
+    private property <float> fade: 1;
+    private property <bool> fading;
+    private property <bool> has-shown: root.shown.width > 0;
+    changed source => {
+        root.old = root.shown;
+        root.shown = root.source;
+        root.fading = false;
+        root.fade = Motion.on ? 0 : 1;
+        kick.running = Motion.on;
+    }
+    init => { root.shown = root.source; }
+    kick := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.fading = true;
+            root.fade = 1;
+        }
+    }
+    animate fade { duration: root.fading ? 900ms : 0ms; easing: ease-in-out; }
+    // Once the new cover is in, the old one isn't needed.
+    changed fade => {
+        if root.fade >= 1 && root.has-shown {
+            root.old = @image-url("");
+        }
+    }
+    if root.fade < 1 || !root.has-shown: Image {
+        width: root.width;
+        height: root.height;
+        source: root.old;
+        image-fit: fill;
+        opacity: root.has-shown ? 1 : 1 - root.fade;
+    }
+    Image {
+        width: root.width;
+        height: root.height;
+        source: root.shown;
+        image-fit: fill;
+        opacity: root.fade;
+    }
+}

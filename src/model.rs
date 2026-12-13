@@ -230,6 +230,12 @@ pub struct Settings {
     #[serde(alias = "eq_sounds")]
     pub sounds: bool,
     pub album_colors: bool,
+    /// On the Classic look, a soft blur of the playing song's cover fills the window.
+    pub ambient: bool,
+    /// A Christmas icon all through December.
+    pub festive: bool,
+    /// The year the Christmas theme was last offered, so it's offered once a year.
+    pub christmas_offered: i32,
     /// mpv audio device name; empty is the system default.
     pub audio_device: String,
     pub replaygain: bool,
@@ -292,6 +298,9 @@ impl Default for Settings {
             offline_liked: false,
             sounds: true,
             album_colors: true,
+            ambient: true,
+            festive: true,
+            christmas_offered: 0,
             audio_device: String::new(),
             replaygain: true,
             bit_perfect: false,

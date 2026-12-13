@@ -6,6 +6,8 @@ mod debug;
 mod equalizer;
 mod integrations;
 mod library_actions;
+#[cfg(target_os = "macos")]
+mod macos;
 mod models;
 mod notices;
 mod now_playing;
@@ -156,6 +158,8 @@ pub fn run() -> anyhow::Result<()> {
     window.set_top_albums(ModelRc::new(VecModel::<crate::CardRow>::default()));
     window.set_recent_albums(ModelRc::new(VecModel::<crate::CardRow>::default()));
     window.set_album_colors(settings.album_colors);
+    window.set_ambient_on(settings.ambient);
+    settings::apply_festive(&window, settings.festive);
     window.global::<crate::Motion>().set_on(settings.motion);
     window
         .global::<crate::WaveLook>()
@@ -472,13 +476,22 @@ pub fn run() -> anyhow::Result<()> {
         c.sync_offline();
         c.whats_new();
         c.star_card();
+        c.christmas_card();
         // Tonal can stay open for weeks, so look again once a day. The clock is
         // read each hour, as a sleeping Mac pauses timers but not the date.
         let c = c.clone();
         tokio::spawn(async move {
             let mut last = std::time::SystemTime::now();
+            let mut december = crate::scenes::season::christmas();
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(60 * 60)).await;
+                // December came or went while Tonal stayed open.
+                if crate::scenes::season::christmas() != december {
+                    december = !december;
+                    let on = c.state.lock().settings.festive;
+                    c.ui(move |w| settings::apply_festive(&w, on));
+                    c.christmas_card();
+                }
                 let now = std::time::SystemTime::now();
                 if now.duration_since(last).unwrap_or_default().as_secs() >= 24 * 60 * 60 {
                     last = now;

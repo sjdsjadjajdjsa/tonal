@@ -8,6 +8,26 @@ impl Controller {
             let on = self.state.lock().settings.album_colors;
             self.ui(move |w| w.set_album_colors(on));
         }
+        if key == "festive" {
+            let on = self.state.lock().settings.festive;
+            self.ui(move |w| apply_festive(&w, on));
+        }
+        if key == "ambient" {
+            let (on, track) = {
+                let mut s = self.state.lock();
+                s.ambient_url = None;
+                (s.settings.ambient, s.current.clone())
+            };
+            self.ui(move |w| {
+                w.set_ambient_on(on);
+                if !on {
+                    w.set_ambient(slint::Image::default());
+                }
+            });
+            if let Some(t) = track.filter(|_| on) {
+                self.load_ambient(t.artwork_url, t.id);
+            }
+        }
         if key == "beat_flash" {
             let k = models::flash(&self.state.lock().settings.beat_flash);
             self.ui(move |w| w.global::<crate::WaveLook>().set_flash(k));
@@ -107,6 +127,16 @@ impl Controller {
             "album_colors" => {
                 if let Ok(v) = value.parse() {
                     s.album_colors = v;
+                }
+            }
+            "ambient" => {
+                if let Ok(v) = value.parse() {
+                    s.ambient = v;
+                }
+            }
+            "festive" => {
+                if let Ok(v) = value.parse() {
+                    s.festive = v;
                 }
             }
             "replaygain" => {
@@ -390,6 +420,16 @@ pub fn parse_color(value: &str) -> Option<slint::Color> {
         (rgb >> 8) as u8,
         rgb as u8,
     ))
+}
+
+/// The Christmas icon in December when `on`, as the window icon and in the Dock.
+pub(super) fn apply_festive(window: &crate::AppWindow, on: bool) {
+    let festive = on && crate::scenes::season::christmas();
+    window.set_festive(festive);
+    #[cfg(target_os = "macos")]
+    super::macos::set_dock_icon(
+        festive.then_some(include_bytes!("../../packaging/macos/icon-christmas.png").as_slice()),
+    );
 }
 
 /// How long closing the update notice keeps it away: three days.
