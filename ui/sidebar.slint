@@ -62,11 +62,17 @@ export component Sidebar inherits Rectangle {
     callback navigate(string);
     callback playlist(int);
     callback create;
+    /// A rounded card floating over the background, rather than a full-height strip.
+    in property <bool> floating;
     width: root.compact ? 68px : 232px;
     background: Theme.sidebar;
+    border-radius: root.floating ? 16px : 0px;
+    border-width: root.floating ? 1px : 0px;
+    border-color: Theme.border;
+    clip: root.floating;
     VerticalLayout {
         padding: 14px;
-        padding-top: max(18px, root.top-inset + 6px);
+        padding-top: max(18px, root.top-inset + (root.floating ? -4px : 6px));
         spacing: 2px;
         HorizontalLayout {
             height: 40px;

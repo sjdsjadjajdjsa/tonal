@@ -12,6 +12,7 @@ import { ThemesView, ThemeStudio, ThemeCard, PaletteRow } from "themes.slint";
 import { WaveLook } from "visualizer.slint";
 import { Notices, Notice } from "notices.slint";
 import { Ambient } from "ambient.slint";
+import { NowPanel } from "now-panel.slint";
 export { Notice, PaletteItem, TrackRow, PlaylistRow, SettingRow, LyricRow, CardRow, Theme, ThemeStudio, ThemeCard, PaletteRow, WaveLook, Motion }
 
 export component AppWindow inherits Window {
@@ -52,6 +53,15 @@ export component AppWindow inherits Window {
     in property <string> heading: "Home";
     in-out property <string> status;
     in property <[Notice]> notices;
+    /// The margin round the window and between its floating panels.
+    out property <length> gap: 10px;
+    /// The now playing panel beside the page: on wide windows, while a song is on
+    /// and no other panel is open.
+    in property <image> now-panel-art;
+    // Set on resize rather than bound to the width, which the panel itself affects.
+    private property <bool> panel-room;
+    private property <bool> now-panel: root.panel-room && root.panel == "" && !root.now-open && root.now-id != "";
+    private property <length> side-width: root.panel != "" ? 320px : 300px;
     /// Search: YouTube Music's suggestions while typing, your recent searches, and
     /// the artists and albums above the songs.
     in property <[string]> suggestions;
@@ -199,12 +209,15 @@ export component AppWindow inherits Window {
     }
 
     function update-wide() {
-        root.slim = root.width - (root.panel != "" ? 320px : 0px) < 900px;
-        root.narrow = root.width - (root.slim ? 128px : 292px) - (root.panel != "" ? 320px : 0px) < 600px;
-        root.wide-list = root.width - (root.slim ? 128px : 292px) - (root.panel != "" ? 320px : 0px) > 760px;
+        root.panel-room = root.width >= 1180px;
+        let side = root.panel != "" ? 320px : root.now-panel ? 300px : 0px;
+        root.slim = root.width - side < 900px;
+        root.narrow = root.width - (root.slim ? 128px : 292px) - side < 600px;
+        root.wide-list = root.width - (root.slim ? 128px : 292px) - side > 760px;
     }
     changed width => { root.update-wide(); }
     changed panel => { root.update-wide(); }
+    changed now-panel => { root.update-wide(); }
     init => { root.update-wide(); }
 
     callback search(string);
@@ -291,29 +304,33 @@ export component AppWindow inherits Window {
         source: ThemeStudio.image;
         image-fit: fill;
     }
+    // Frosted glass behind each floating panel: the scene blurred, cut to its shape.
     if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini: Rectangle {
-        x: 0;
-        y: 0;
+        x: root.gap;
+        y: root.gap;
         width: root.slim ? 68px : 232px;
-        height: bar.y;
+        height: bar.y - root.gap * 2;
+        border-radius: 16px;
         clip: true;
-        Image { x: 0; y: 0; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
+        Image { x: -parent.x; y: -parent.y; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
     }
     if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini: Rectangle {
-        x: 0;
+        x: bar.x;
         y: bar.y;
-        width: root.width;
-        height: root.height - bar.y;
+        width: bar.width;
+        height: bar.height;
+        border-radius: 22px;
         clip: true;
-        Image { x: 0; y: -bar.y; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
+        Image { x: -parent.x; y: -parent.y; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
     }
-    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini && root.panel != "" && !root.now-open: Rectangle {
-        x: root.width - 320px;
-        y: 0;
-        width: 320px;
-        height: bar.y;
+    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini && (root.panel != "" || root.now-panel) && !root.now-open: Rectangle {
+        x: root.width - root.gap - root.side-width;
+        y: root.gap;
+        width: root.side-width;
+        height: bar.y - root.gap * 2;
+        border-radius: 16px;
         clip: true;
-        Image { x: -parent.x; y: 0; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
+        Image { x: -parent.x; y: -parent.y; width: root.width; height: root.height; source: ThemeStudio.frost; image-fit: fill; }
     }
     forward-focus: keys;
     keys := FocusScope {
@@ -370,13 +387,16 @@ export component AppWindow inherits Window {
             }
         }
         VerticalLayout {
-            spacing: 0px;
-            padding-top: root.mini ? root.titlebar-inset : 0px;
+            // Floating panels: a margin round the window and gaps between them.
+            spacing: root.mini ? 0px : root.gap;
+            padding: root.mini ? 0px : root.gap;
+            padding-top: root.mini ? root.titlebar-inset : root.gap;
             if !root.mini: HorizontalLayout {
-                spacing: 0px;
+                spacing: root.gap;
                 // Nothing here may push the player bar below the window.
                 min-height: 0px;
                 Sidebar {
+                    floating: true;
                     opacity: root.opened || !Motion.on ? 1 : 0;
                     animate opacity { duration: Motion.on ? 380ms : 0ms; easing: Ease.arrive; }
                     top-inset: root.titlebar-inset;
@@ -738,12 +758,30 @@ export component AppWindow inherits Window {
                     }
                     }
                 }
+                if root.now-panel: NowPanel {
+                    width: root.side-width;
+                    art: root.now-panel-art.width > 0 ? root.now-panel-art : root.now-art;
+                    title: root.now-title;
+                    artist: root.now-artist;
+                    liked: root.now-liked;
+                    lyrics: root.lyrics;
+                    lyric-index: root.lyric-index;
+                    queue: root.queue;
+                    queue-current: root.queue-current;
+                    open-now => { root.command("now"); }
+                    like => { root.command("like"); }
+                    open-lyrics => { root.panel = "lyrics"; }
+                    open-queue => { root.panel = "queue"; }
+                    jump(i) => { root.queue-action(i, "jump"); }
+                }
                 if root.panel != "": Rectangle {
                     width: 320px;
                     visible: !root.now-open;
                     background: Theme.panel;
+                    border-radius: 16px;
+                    border-width: 1px;
+                    border-color: Theme.border;
                     clip: true;
-                    Rectangle { x: 0; width: 1px; background: Theme.border; }
                     Reveal {
                     key: root.panel;
                     shift-x: 18px;
@@ -867,6 +905,7 @@ export component AppWindow inherits Window {
                 }
             }
             bar := PlayerBar {
+                floating: true;
                 opacity: root.opened || !Motion.on ? 1 : 0;
                 animate opacity { duration: Motion.on ? 420ms : 0ms; delay: Motion.on ? 200ms : 0ms; easing: Ease.arrive; }
                 vertical-stretch: root.mini ? 1 : 0;

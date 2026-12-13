@@ -6,6 +6,25 @@ use crate::{
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 impl Controller {
+    /// The cover for the now playing panel, a size between the bar's and the full view's.
+    fn load_panel_art(&self, url: Option<String>, id: String) {
+        self.ui(|w| w.set_now_panel_art(slint::Image::default()));
+        let Some(url) = url else { return };
+        let this = self.clone();
+        tokio::spawn(async move {
+            // Rounded in the pixels, as the software renderer can't clip to round corners.
+            let Ok(pixels) = crate::artwork::load_large(&url, 520, 12.0 / 264.0).await else {
+                return;
+            };
+            let check = this.state.clone();
+            this.ui(move |w| {
+                if check.lock().current.as_ref().is_some_and(|t| t.id == id) {
+                    w.set_now_panel_art(slint::Image::from_rgba8(pixels));
+                }
+            });
+        });
+    }
+
     /// The album backdrop for the song with `id`; the last one stays until this is
     /// ready, so changing songs fades from one cover to the next. A song with the
     /// same cover keeps the backdrop as it is.
@@ -256,6 +275,7 @@ impl Controller {
                         }
                     });
                     self.load_ambient(t.artwork_url.clone(), t.id.clone());
+                    self.load_panel_art(t.artwork_url.clone(), t.id.clone());
                     let this = self.clone();
                     let playing = t.clone();
                     tokio::spawn(async move {

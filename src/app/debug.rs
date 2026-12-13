@@ -203,7 +203,8 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
                         w.set_ambient(slint::Image::from_rgb8(b));
                     }
                     if let Some(c) = cover {
-                        w.set_now_art(slint::Image::from_rgba8(c));
+                        w.set_now_art(slint::Image::from_rgba8(c.clone()));
+                        w.set_now_panel_art(slint::Image::from_rgba8(c));
                     }
                 });
             });

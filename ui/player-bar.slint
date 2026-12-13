@@ -113,8 +113,17 @@ export component PlayerBar inherits Rectangle {
     }
     callback seek(float);
     callback volume-change(float);
+    /// A pill floating above the bottom edge, rather than a full-width bar.
+    in property <bool> floating;
     background: Theme.bar;
-    min-height: root.mini ? 150px : 96px;
+    border-radius: root.floating && !root.mini ? 22px : 0px;
+    border-width: root.floating && !root.mini ? 1px : 0px;
+    border-color: Theme.border;
+    clip: root.floating && !root.mini;
+    drop-shadow-blur: root.floating && !root.mini ? 24px : 0px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000059;
+    min-height: root.mini ? 150px : 88px;
 
     quality-measure := Label {
         visible: false;
@@ -122,13 +131,13 @@ export component PlayerBar inherits Rectangle {
         font-size: 10.5px;
         font-weight: 500;
     }
-    preferred-height: root.mini ? 170px : 96px;
+    preferred-height: root.mini ? 170px : root.floating ? 88px : 96px;
 
     Rectangle {
         y: 0;
         height: 1px;
         background: Theme.border;
-        visible: !root.mini;
+        visible: !root.mini && !root.floating;
     }
 
     if root.waves: Waves {

@@ -1,0 +1,149 @@
+import { Theme, Icons, Label, Icon, IconButton, Motion, Ease } from "theme.slint";
+import { TrackRow, Artwork } from "track-list.slint";
+import { LyricRow } from "views.slint";
+
+/// The playing song beside the page on wide windows: its cover, the lyrics around
+/// the line being sung, and what plays next.
+export component NowPanel inherits Rectangle {
+    in property <image> art;
+    in property <string> title;
+    in property <string> artist;
+    in property <string> album;
+    in property <bool> liked;
+    in property <[LyricRow]> lyrics;
+    in property <int> lyric-index: -1;
+    in property <[TrackRow]> queue;
+    in property <int> queue-current: -1;
+    callback open-now;
+    callback like;
+    callback open-lyrics;
+    callback open-queue;
+    callback jump(int);
+    callback seek(float);
+
+    // The cover fades in when the song changes.
+    private property <float> shown: 1;
+    private property <bool> fading;
+    changed title => {
+        root.fading = false;
+        root.shown = 0;
+        settle.running = true;
+    }
+    settle := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.fading = true;
+            root.shown = 1;
+        }
+    }
+    animate shown { duration: Motion.on && root.fading ? 420ms : 0ms; easing: Ease.arrive; }
+
+    private property <int> upcoming: max(0, root.queue.length - root.queue-current - 1);
+
+    background: Theme.panel;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+        // The cover, square, as wide as the panel.
+        Rectangle {
+            height: self.width;
+            border-radius: 12px;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 10px;
+            drop-shadow-color: #00000070;
+            Artwork {
+                size: parent.width;
+                source: root.art;
+                opacity: root.shown;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-now(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                spacing: 3px;
+                horizontal-stretch: 1;
+                Label { text: root.title; font-size: 17px; font-weight: 700; overflow: elide; }
+                Label { text: root.artist; font-size: 13px; color: Theme.muted; overflow: elide; }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: Icons.heart;
+                    filled: root.liked;
+                    pop: true;
+                    tint: root.liked ? Theme.accent : Theme.muted;
+                    clicked => { root.like(); }
+                }
+            }
+        }
+        // The lyric being sung, with the one before and two after.
+        if root.lyrics.length > 0: Rectangle {
+            border-radius: 12px;
+            background: Theme.surface;
+            height: words.preferred-height;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.open-lyrics(); }
+            }
+            // No spacing: hidden lines would still add theirs; each shown line carries its own.
+            words := VerticalLayout {
+                padding: 14px;
+                padding-top: 12px;
+                Label { text: "Lyrics"; font-size: 11px; font-weight: 650; color: Theme.faint; height: 20px; }
+                for line[i] in root.lyrics: Label {
+                    private property <int> from: max(0, root.lyric-index - 1);
+                    visible: i >= self.from && i < self.from + 4;
+                    height: self.visible ? self.preferred-height + 6px : 0px;
+                    vertical-alignment: bottom;
+                    text: line.text;
+                    wrap: word-wrap;
+                    font-size: i == root.lyric-index ? 15px : 13.5px;
+                    font-weight: i == root.lyric-index ? 700 : 500;
+                    color: i == root.lyric-index ? Theme.text : Theme.muted;
+                    animate color { duration: 240ms; }
+                }
+            }
+        }
+        // Up next: the following songs in the queue.
+        if root.upcoming > 0: VerticalLayout {
+            HorizontalLayout {
+                Label { text: "Up next"; font-size: 11px; font-weight: 650; color: Theme.faint; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                IconButton { icon: Icons.queue; size: 26px; icon-size: 14px; clicked => { root.open-queue(); } }
+            }
+            for track[i] in root.queue: Rectangle {
+                visible: i > root.queue-current && i <= root.queue-current + 3;
+                height: self.visible ? 46px : 0px;
+                border-radius: 10px;
+                background: tap.has-hover ? Theme.surface : transparent;
+                tap := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.jump(i); }
+                }
+                HorizontalLayout {
+                    padding-left: 6px;
+                    spacing: 10px;
+                    VerticalLayout { alignment: center; Artwork { source: track.art; size: 34px; } }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 2px;
+                        Label { text: track.title; font-size: 12.5px; font-weight: 600; overflow: elide; }
+                        Label { text: track.artist; font-size: 11.5px; color: Theme.muted; overflow: elide; }
+                    }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
