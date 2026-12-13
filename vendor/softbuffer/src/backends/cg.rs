@@ -24,6 +24,10 @@ use std::mem::size_of;
 use std::num::NonZeroU32;
 use std::ops::Deref;
 use std::ptr::{self, slice_from_raw_parts_mut, NonNull};
+use std::time::{Duration, Instant};
+
+/// Tonal: the shortest time between frames.
+const FRAME: Duration = Duration::from_micros(16_667);
 
 define_class!(
     #[unsafe(super(NSObject))]
@@ -104,9 +108,8 @@ pub struct CGImpl<D, W> {
     root_layer: SendCALayer,
     observer: Retained<Observer>,
     color_space: CFRetained<CGColorSpace>,
-    /// Tonal: the last frame presented, so the next can start from it (age 1) and
-    /// the renderer only redraws what changed.
-    last: Vec<u32>,
+    /// Tonal: when the next frame may go to the screen, to keep to 60 frames a second.
+    next_frame: Option<Instant>,
     /// The width of the underlying buffer.
     width: usize,
     /// The height of the underlying buffer.
@@ -246,7 +249,7 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> SurfaceInterface<D, W> for CGImpl<
             root_layer: SendCALayer(root_layer),
             observer,
             color_space,
-            last: Vec::new(),
+            next_frame: None,
             width,
             height,
             _display: PhantomData,
@@ -260,26 +263,14 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> SurfaceInterface<D, W> for CGImpl<
     }
 
     fn resize(&mut self, width: NonZeroU32, height: NonZeroU32) -> Result<(), SoftBufferError> {
-        if (width.get() as usize, height.get() as usize) != (self.width, self.height) {
-            self.last.clear();
-        }
         self.width = width.get() as usize;
         self.height = height.get() as usize;
         Ok(())
     }
 
     fn buffer_mut(&mut self) -> Result<BufferImpl<'_, D, W>, SoftBufferError> {
-        let size = self.width * self.height;
-        // The last frame becomes this one's start; present hands Core Animation a
-        // copy and keeps this, so each frame costs one copy.
-        let (pixels, age) = if self.last.len() == size {
-            (std::mem::take(&mut self.last), 1)
-        } else {
-            (vec![0; size], 0)
-        };
         Ok(BufferImpl {
-            buffer: util::PixelBuffer(pixels),
-            age,
+            buffer: util::PixelBuffer(vec![0; self.width * self.height]),
             imp: self,
         })
     }
@@ -289,7 +280,6 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> SurfaceInterface<D, W> for CGImpl<
 pub struct BufferImpl<'a, D, W> {
     imp: &'a mut CGImpl<D, W>,
     buffer: util::PixelBuffer,
-    age: u8,
 }
 
 impl<D: HasDisplayHandle, W: HasWindowHandle> BufferInterface for BufferImpl<'_, D, W> {
@@ -312,10 +302,27 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> BufferInterface for BufferImpl<'_,
     }
 
     fn age(&self) -> u8 {
-        self.age
+        0
     }
 
     fn present(self) -> Result<(), SoftBufferError> {
+        // Tonal: no more than 60 frames a second. Animations otherwise redraw the whole
+        // window as often as the screen refreshes, which is 120 to 240 times a second
+        // on fast displays, for no visible gain.
+        let now = Instant::now();
+        if let Some(next) = self.imp.next_frame {
+            if next > now {
+                std::thread::sleep(next - now);
+            }
+        }
+        // Paced from the previous frame, so oversleeping doesn't drift below 60;
+        // after a pause it starts again from now.
+        let shown = Instant::now();
+        self.imp.next_frame = Some(match self.imp.next_frame {
+            Some(next) if shown < next + FRAME => next + FRAME,
+            _ => shown + FRAME,
+        });
+
         unsafe extern "C-unwind" fn release(
             _info: *mut c_void,
             data: NonNull<c_void>,
@@ -327,11 +334,9 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> BufferInterface for BufferImpl<'_,
             drop(unsafe { Box::from_raw(slice) })
         }
 
-        let shown = self.buffer.0.clone();
-        self.imp.last = self.buffer.0;
         let data_provider = {
-            let len = shown.len() * size_of::<u32>();
-            let buffer: *mut [u32] = Box::into_raw(shown.into_boxed_slice());
+            let len = self.buffer.len() * size_of::<u32>();
+            let buffer: *mut [u32] = Box::into_raw(self.buffer.0.into_boxed_slice());
             // Convert slice pointer to thin pointer.
             let data_ptr = buffer.cast::<c_void>();
 

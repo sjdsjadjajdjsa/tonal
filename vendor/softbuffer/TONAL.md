@@ -9,12 +9,15 @@ in two places marked `Tonal:`:
    (vImage), which was most of the cost of any animation. Colours are no longer
    converted for wide-gamut screens, so saturated colours look slightly more vivid
    there; greys are unchanged.
-2. The last presented frame is kept and handed back with age 1, so Slint's software
-   renderer redraws only what changed instead of the whole window. Each frame costs
-   one copy: Core Animation gets a copy and the kept buffer starts the next frame.
+2. Frames go to the screen at most 60 times a second. Without this, animations
+   redraw the whole window at the display's refresh rate (255 Hz on some
+   monitors). With a song playing and the pointer over the player bar, CPU went
+   from about 54% to about 23%.
 
-Measured on an Apple Silicon Mac with the seek bar animating: about 13% CPU before,
-about 5% after, with no change in memory.
+Don't hand frames back with an age above 0 (reusing the last frame so Slint only
+redraws what changed). Tried in 0.12.0: Slint's partial redraws drew icons and
+images slightly differently from frame to frame where animations overlapped them,
+so the player bar and equalizer flickered under the pointer.
 
 To update: copy the new release from crates.io here, drop `benches`, the
 dev-dependencies and the bench target from `Cargo.toml`, and apply the two changes
