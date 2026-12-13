@@ -235,7 +235,13 @@ pub fn reshape_frost(w: &AppWindow) {
     // Panels in frost pixels: x, y, width, height and corner radius.
     let bar_y = w.get_frost_bar_y();
     let mut panels = vec![(gap, gap, w.get_frost_sidebar_w(), bar_y - gap * 2.0, 16.0)];
-    panels.push((w.get_frost_bar_x(), bar_y, w.get_frost_bar_w(), w.get_frost_bar_h(), 22.0));
+    panels.push((
+        w.get_frost_bar_x(),
+        bar_y,
+        w.get_frost_bar_w(),
+        w.get_frost_bar_h(),
+        22.0,
+    ));
     let side = w.get_frost_side_w();
     if side > 0.0 {
         panels.push((width - gap - side, gap, side, bar_y - gap * 2.0, 16.0));
@@ -255,8 +261,18 @@ pub fn reshape_frost(w: &AppWindow) {
         if m.0 != key {
             *m = (key, frost_mask(fw, fh, &panels));
         }
-        for ((o, p), a) in out.make_mut_slice().iter_mut().zip(frost.as_slice()).zip(&m.1) {
-            *o = slint::Rgba8Pixel { r: p.r, g: p.g, b: p.b, a: *a };
+        for ((o, p), a) in out
+            .make_mut_slice()
+            .iter_mut()
+            .zip(frost.as_slice())
+            .zip(&m.1)
+        {
+            *o = slint::Rgba8Pixel {
+                r: p.r,
+                g: p.g,
+                b: p.b,
+                a: *a,
+            };
         }
     });
     w.global::<ThemeStudio>().set_frost(Image::from_rgba8(out));
@@ -268,7 +284,10 @@ fn frost_mask(w: usize, h: usize, panels: &[[f32; 5]]) -> Vec<u8> {
     for &[px, py, pw, ph, r] in panels {
         let r = r.min(pw / 2.0).min(ph / 2.0);
         let (x0, y0) = (px.floor().max(0.0) as usize, py.floor().max(0.0) as usize);
-        let (x1, y1) = (((px + pw).ceil() as usize).min(w), ((py + ph).ceil() as usize).min(h));
+        let (x1, y1) = (
+            ((px + pw).ceil() as usize).min(w),
+            ((py + ph).ceil() as usize).min(h),
+        );
         for y in y0..y1 {
             for x in x0..x1 {
                 let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);

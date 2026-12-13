@@ -178,6 +178,8 @@ pub fn run() -> anyhow::Result<()> {
     window.set_ambient_on(settings.ambient);
     window.set_greeting(greeting().into());
     window.set_native_menu(cfg!(any(target_os = "macos", windows)));
+    window.set_mac(cfg!(target_os = "macos"));
+    window.set_smart_shuffle(settings.smart_shuffle);
     settings::apply_festive(&window, settings.festive);
     window.global::<crate::Motion>().set_on(settings.motion);
     window

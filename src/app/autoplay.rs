@@ -8,12 +8,19 @@
 use super::controller::Controller;
 use crate::library::Taste;
 use crate::model::{SourceKind, Track};
+use rand::seq::SliceRandom;
 use std::collections::HashSet;
 
 /// Songs added each time the queue runs low.
 const BATCH: usize = 15;
 /// Songs a mix is asked for per seed.
 const PER_SEED: usize = 25;
+/// Smart shuffle mixes in one suggestion after every this many playlist songs.
+const MIX_EVERY: usize = 4;
+/// Playlist songs smart shuffle's suggestions are based on.
+const MIX_SEEDS: usize = 5;
+/// Suggestions mixed into one shuffle at most; past them a long playlist plays as it is.
+const MIX_MAX: usize = 40;
 /// Recent songs the next batch is based on.
 const SEEDS: usize = 4;
 /// A song played this recently isn't suggested again.
@@ -253,34 +260,7 @@ impl Controller {
         }
         let this = self.clone();
         tokio::spawn(async move {
-            let now = crate::library::now_ms();
-            let library = this.library.clone();
-            let taste =
-                tokio::task::spawn_blocking(move || library.taste(now - RECENT_MS, now - SKIPS_MS))
-                    .await
-                    .unwrap_or_default();
-            let local = if seeds.iter().any(|s| s.source == SourceKind::Local) {
-                this.library.local_tracks().unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            let mixes = futures::future::join_all(seeds.iter().enumerate().map(|(i, seed)| {
-                let local = &local;
-                async move {
-                    if seed.source == SourceKind::Local {
-                        return from_library(seed, local, now as u32 ^ i as u32);
-                    }
-                    match crate::sources::radio(seed, PER_SEED).await {
-                        Ok(mix) => mix,
-                        Err(e) => {
-                            log::warn!("Autoplay from {}: {e:#}", seed.title);
-                            Vec::new()
-                        }
-                    }
-                }
-            }))
-            .await;
-            let mut tracks = pick(mixes, &queue, &seeds, &taste, BATCH);
+            let mut tracks = this.suggestions_like(&seeds, &queue, BATCH).await;
             if tracks.is_empty() {
                 log::info!("Autoplay found nothing new to add");
                 return;
@@ -291,6 +271,83 @@ impl Controller {
                 s.autoplay_ids.extend(tracks.iter().map(|t| t.id.clone()));
             }
             this.player.enqueue(tracks, crate::player::Place::End);
+        });
+    }
+
+    /// Up to `limit` songs like `seeds` and new next to `queue`, from a mix for
+    /// each seed, filtered and ordered by `pick`.
+    async fn suggestions_like(&self, seeds: &[Track], queue: &[Track], limit: usize) -> Vec<Track> {
+        let now = crate::library::now_ms();
+        let library = self.library.clone();
+        let taste =
+            tokio::task::spawn_blocking(move || library.taste(now - RECENT_MS, now - SKIPS_MS))
+                .await
+                .unwrap_or_default();
+        let local = if seeds.iter().any(|s| s.source == SourceKind::Local) {
+            self.library.local_tracks().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let mixes = futures::future::join_all(seeds.iter().enumerate().map(|(i, seed)| {
+            let local = &local;
+            async move {
+                if seed.source == SourceKind::Local {
+                    return from_library(seed, local, now as u32 ^ i as u32);
+                }
+                match crate::sources::radio(seed, PER_SEED).await {
+                    Ok(mix) => mix,
+                    Err(e) => {
+                        log::warn!("Autoplay from {}: {e:#}", seed.title);
+                        Vec::new()
+                    }
+                }
+            }
+        }))
+        .await;
+        pick(mixes, queue, seeds, &taste, limit)
+    }
+
+    /// Smart shuffle: once `playlist` plays shuffled, mixes in songs like a few of
+    /// its own, about one for every `MIX_EVERY` of them.
+    pub(super) fn smart_shuffle(&self, playlist: Vec<Track>) {
+        let count = (playlist.len() / MIX_EVERY).min(MIX_MAX);
+        if count == 0 {
+            return;
+        }
+        let mut seeds = playlist.clone();
+        seeds.shuffle(&mut rand::rng());
+        let mut seen = HashSet::new();
+        seeds.retain(|t| seen.insert(t.id.clone()));
+        seeds.truncate(MIX_SEEDS);
+        let this = self.clone();
+        tokio::spawn(async move {
+            let mut tracks = this.suggestions_like(&seeds, &playlist, count).await;
+            if tracks.is_empty() {
+                log::info!("Smart shuffle found nothing to mix in");
+                return;
+            }
+            this.playable(&mut tracks);
+            // Only into the queue they were found for. Suggestions from local files
+            // can come before the player has reported that queue, so it waits a little.
+            let ids: HashSet<&str> = playlist.iter().map(|t| t.id.as_str()).collect();
+            for _ in 0..20 {
+                let ready = {
+                    let mut s = this.state.lock();
+                    let ready = s.queue.len() == playlist.len()
+                        && s.queue.iter().all(|t| ids.contains(t.id.as_str()));
+                    if ready {
+                        s.autoplay_ids.extend(tracks.iter().map(|t| t.id.clone()));
+                    }
+                    ready
+                };
+                if ready {
+                    this.player
+                        .enqueue(tracks, crate::player::Place::Among(MIX_EVERY));
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            }
+            log::info!("Smart shuffle: the queue changed before its suggestions came");
         });
     }
 

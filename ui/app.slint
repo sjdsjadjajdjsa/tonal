@@ -3,7 +3,7 @@ import { Sidebar, PlaylistRow } from "sidebar.slint";
 import { TrackList, TrackRow } from "track-list.slint";
 import { PlayerBar } from "player-bar.slint";
 import { SettingsView, SettingRow, LyricsView, LyricRow } from "views.slint";
-import { Dialog, Palette, PaletteItem } from "dialogs.slint";
+import { Dialog, Palette, PaletteItem, ShortcutsSheet } from "dialogs.slint";
 import { ArtistView, AlbumView, AlbumGrid, StatsView, CardRow, CardGrid, MixTile } from "browse.slint";
 import { EqPanel } from "equalizer.slint";
 import { NowPlayingView } from "now-playing.slint";
@@ -73,6 +73,8 @@ export component AppWindow inherits Window {
     changed frost-bar-w => { root.frost-reshape(); }
     changed frost-side-w => { root.frost-reshape(); }
     in-out property <bool> shortcuts-open;
+    /// Slint reports Command as control on a Mac, so the shortcuts sheet says Cmd there.
+    in property <bool> mac;
 
     if root.native-menu: MenuBar {
         Menu {
@@ -134,6 +136,8 @@ export component AppWindow inherits Window {
     in property <bool> loading;
     in property <bool> playlist-view;
     in property <bool> playlist-themed;
+    /// Shuffling a playlist mixes in a suggestion for about every four of its songs.
+    in property <bool> smart-shuffle;
     in property <int> active-playlist: -1;
     in property <string> now-id;
     in property <string> now-title;
@@ -394,6 +398,10 @@ export component AppWindow inherits Window {
                 root.nav(1);
                 return accept;
             }
+            if (!root.typing && event.text == "?") {
+                root.shortcuts-open = true;
+                return accept;
+            }
             if (event.text == Key.Escape && ThemeStudio.peek) {
                 ThemeStudio.peek = false;
                 return accept;
@@ -483,6 +491,42 @@ export component AppWindow inherits Window {
                             }
                             if root.playlist-view: VerticalLayout { alignment: center; Button { text: "Play"; icon: Icons.play; primary: true; clicked => { root.play(0); } } }
                             if root.playlist-view: VerticalLayout { alignment: center; IconButton { icon: Icons.shuffle; clicked => { root.command("shuffle-play"); } } }
+                            if root.playlist-view: VerticalLayout {
+                                alignment: center;
+                                smart := Rectangle {
+                                    height: 34px;
+                                    width: smart-row.preferred-width;
+                                    border-radius: self.height / 2;
+                                    background: smart-tap.has-hover ? Theme.hover : root.smart-shuffle ? Theme.surface : transparent;
+                                    border-width: 1px;
+                                    border-color: root.smart-shuffle ? Theme.accent.with-alpha(0.45) : Theme.border;
+                                    animate background, border-color { duration: 120ms; }
+                                    smart-row := HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 14px;
+                                        spacing: 7px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Icon {
+                                                data: Icons.sparkle;
+                                                width: 15px;
+                                                height: 15px;
+                                                tint: root.smart-shuffle ? Theme.accent : Theme.muted;
+                                            }
+                                        }
+                                        Label {
+                                            text: "Smart shuffle";
+                                            font-size: 12.5px;
+                                            font-weight: 600;
+                                            color: root.smart-shuffle ? Theme.text : Theme.muted;
+                                        }
+                                    }
+                                    smart-tap := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.command("smart-shuffle"); }
+                                    }
+                                }
+                            }
                             if root.playlist-view: VerticalLayout {
                                 alignment: center;
                                 IconButton {
@@ -1126,6 +1170,16 @@ export component AppWindow inherits Window {
         dismiss => {
             root.palette-open = false;
             root.typing = false;
+            keys.focus();
+        }
+    }
+
+    if root.shortcuts-open && !root.mini: ShortcutsSheet {
+        width: root.width;
+        height: root.height;
+        mac: root.mac;
+        dismiss => {
+            root.shortcuts-open = false;
             keys.focus();
         }
     }

@@ -24,6 +24,9 @@ pub enum Place {
     Queue,
     /// At the very end, as radio does.
     End,
+    /// Mixed into the songs still to come, one after every this many of them
+    /// (the song playing now counts), as smart shuffle does.
+    Among(usize),
 }
 
 #[derive(Default)]
@@ -94,8 +97,21 @@ impl Queue {
             Place::Next => after,
             Place::Queue => after + self.queued_from(after),
             Place::End => self.entries.len(),
+            Place::Among(every) => return self.mix_in(tracks, every),
         };
         self.splice(index, tracks, place != Place::End);
+    }
+
+    /// Puts `tracks` among the songs still to come, after the ones added by hand.
+    /// Songs that would land past the end are left out, so they stay mixed in.
+    fn mix_in(&mut self, tracks: Vec<Track>, every: usize) {
+        let after = self.current.map_or(0, |i| i + 1);
+        let from = after + self.queued_from(after);
+        let lead = usize::from(self.current.is_some());
+        let slots = mix_in_slots(self.entries.len() - from, lead, every, tracks.len());
+        for (track, slot) in tracks.into_iter().zip(slots) {
+            self.splice(from + slot, vec![track], false);
+        }
     }
 
     /// How many songs added by hand wait in a row from `index`.
@@ -251,6 +267,21 @@ impl Queue {
             Some(0)
         }
     }
+}
+
+/// Where `count` songs go among `upcoming` others so one follows every `every` of
+/// them, `lead` of the first group having played already. Each place counts the
+/// songs placed before it, so they can be inserted in order.
+pub(super) fn mix_in_slots(upcoming: usize, lead: usize, every: usize, count: usize) -> Vec<usize> {
+    if every == 0 {
+        return Vec::new();
+    }
+    let lead = lead.min(every - 1);
+    (0..count)
+        .map(|k| ((k + 1) * every - lead, k))
+        .take_while(|(before, _)| *before <= upcoming)
+        .map(|(before, k)| before + k)
+        .collect()
 }
 
 /// Who a song is by, for keeping the same artist apart.

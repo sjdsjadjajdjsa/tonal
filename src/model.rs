@@ -258,6 +258,8 @@ pub struct Settings {
     pub star_card_shown: u32,
     pub star_card_at: i64,
     pub star_card_done: bool,
+    /// Shuffling a playlist mixes in about one suggestion for every four of its songs.
+    pub smart_shuffle: bool,
 }
 
 impl Default for Settings {
@@ -317,6 +319,7 @@ impl Default for Settings {
             star_card_shown: 0,
             star_card_at: 0,
             star_card_done: false,
+            smart_shuffle: false,
         }
     }
 }
