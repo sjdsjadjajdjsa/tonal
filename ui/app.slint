@@ -222,6 +222,7 @@ export component AppWindow inherits Window {
     in-out property <length> eq-height;
     in-out property <bool> now-open;
     in property <image> now-big-art;
+    in property <image> play-ring;
     in property <string> now-album-title;
     in property <string> now-year;
     out property <length> stage-width;
@@ -249,7 +250,37 @@ export component AppWindow inherits Window {
     changed now-id => { root.now-changed(); }
     // Opening is handled by the view once it knows its size.
     changed now-open => {
-        if !root.now-open { root.now-changed(); }
+        if !root.now-open {
+            root.now-changed();
+            root.fly = 0;
+        } else if Motion.on && !root.mini && root.now-art.width > 0 {
+            // The small cover flies up into the big one.
+            root.fly = 1;
+            fly-kick.running = true;
+        }
+    }
+    /// The cover flying from the player into the now playing view: 0 not flying,
+    /// 1 waiting at the player for a frame, 2 on its way.
+    private property <int> fly;
+    private property <length> now-art-x;
+    private property <length> now-art-y;
+    fly-kick := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.fly = 2;
+            fly-land.running = true;
+        }
+    }
+    // After the slowest of the flight's animations (the height: 50ms late, 580ms long).
+    fly-land := Timer {
+        interval: 700ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.fly = 0;
+        }
     }
     // The cover is rounded in its pixels, so it is redrawn after a resize settles.
     art-resize := Timer {
@@ -818,7 +849,7 @@ export component AppWindow inherits Window {
                         }
                         if root.page == "Search" && root.query != "" && root.search-top.length > 0 && !root.tiny: VerticalLayout {
                             vertical-stretch: 0;
-                            spacing: 6px;
+                            spacing: 14px;
                             CardGrid {
                                 private property <float> arrived: 0;
                                 init => { self.arrived = 1; }
@@ -974,6 +1005,7 @@ export component AppWindow inherits Window {
                     width: root.side-width;
                     lines: root.panel-lines;
                     art: root.now-panel-art.width > 0 ? root.now-panel-art : root.now-art;
+                    accent: root.wave-accent;
                     title: root.now-title;
                     artist: root.now-artist;
                     liked: root.now-liked;
@@ -1157,6 +1189,7 @@ export component AppWindow inherits Window {
                 wave-line: root.wave-line;
                 wave-resting: root.wave-resting;
                 artists: root.now-artists;
+                play-ring: root.play-ring;
                 has-album: root.now-album;
                 quality: root.now-quality;
                 fixed-volume: root.bit-perfect;
@@ -1180,8 +1213,13 @@ export component AppWindow inherits Window {
                 root.stage-width = self.width;
                 root.stage-height = self.stage-height;
                 root.now-art-size = self.art-size;
+                root.now-art-x = self.art-x;
+                root.now-art-y = self.art-y;
                 root.now-changed();
             }
+            changed art-x => { root.now-art-x = self.art-x; }
+            changed art-y => { root.now-art-y = self.art-y; }
+            hold-art: root.fly != 0;
             changed width => { root.stage-width = self.width; }
             changed stage-height => { root.stage-height = self.stage-height; }
             changed art-size => {
@@ -1217,6 +1255,23 @@ export component AppWindow inherits Window {
             }
             seek(t) => { root.seek(t); }
         }
+    }
+
+    // The flying cover: it starts on the player's cover and stretches like liquid on
+    // its way up, the width springing ahead of the height, before the view's own
+    // cover takes its place.
+    if root.fly != 0 && root.now-open && !root.mini: Image {
+        private property <bool> going: root.fly == 2;
+        x: self.going ? root.now-art-x : bar.absolute-position.x + 20px;
+        y: self.going ? root.now-art-y : bar.absolute-position.y + (bar.height - 56px) / 2;
+        width: self.going ? root.now-art-size : 56px;
+        height: self.going ? root.now-art-size : 56px;
+        animate x { duration: self.going ? 480ms : 0ms; easing: Ease.arrive; }
+        animate y { duration: self.going ? 560ms : 0ms; easing: Ease.arrive; }
+        animate width { duration: self.going ? 520ms : 0ms; easing: Ease.spring; }
+        animate height { duration: self.going ? 580ms : 0ms; delay: self.going ? 50ms : 0ms; easing: Ease.spring; }
+        source: root.now-panel-art.width > 0 ? root.now-panel-art : root.now-art;
+        image-fit: fill;
     }
 
     if root.loading || root.buffering: Rectangle {
