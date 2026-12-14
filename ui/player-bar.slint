@@ -7,6 +7,8 @@ import { Waves } from "visualizer.slint";
 component PlayButton inherits Rectangle {
     in property <bool> paused: true;
     in property <length> size: 40px;
+    /// The light riding round the button while music plays (src/app/effects.rs).
+    in property <image> ring;
     callback clicked;
     private property <bool> moving: Motion.on;
     private property <length> face: root.size * (touch.pressed && root.moving ? 0.88 : touch.has-hover && root.moving ? 1.06 : 1);
@@ -16,6 +18,17 @@ component PlayButton inherits Rectangle {
     animate round { duration: root.moving ? 420ms : 0ms; easing: Ease.spring; }
     width: root.size;
     height: root.size;
+    // Drawn for a 40px button 60px across; scaled with the button.
+    Image {
+        width: root.size * 1.5;
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        source: root.ring;
+        image-fit: fill;
+        opacity: root.paused || !Motion.on ? 0 : 1;
+        animate opacity { duration: 360ms; easing: ease-out; }
+    }
     Rectangle {
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
@@ -107,6 +120,7 @@ export component PlayerBar inherits Rectangle {
     in property <float> position;
     in property <float> duration: 1;
     in property <float> volume: 80;
+    in property <image> play-ring;
     in property <string> elapsed: "0:00";
     in property <string> total: "0:00";
     in property <bool> mini;
@@ -290,7 +304,7 @@ export component PlayerBar inherits Rectangle {
                 spacing: 14px;
                 VerticalLayout { alignment: center; IconButton { icon: Icons.shuffle; active: root.shuffle; icon-size: 17px; clicked => { root.command("shuffle"); } } }
                 VerticalLayout { alignment: center; IconButton { icon: Icons.previous; filled: true; tint: Theme.text; icon-size: 17px; clicked => { root.command("previous"); } } }
-                PlayButton { paused: root.paused; clicked => { root.command("toggle"); } }
+                PlayButton { paused: root.paused; ring: root.play-ring; clicked => { root.command("toggle"); } }
                 VerticalLayout { alignment: center; IconButton { icon: Icons.next; filled: true; tint: Theme.text; icon-size: 17px; clicked => { root.command("next"); } } }
                 VerticalLayout { alignment: center; IconButton { icon: root.repeat == "One" ? Icons.repeat-one : Icons.repeat; active: root.repeat != "Off"; icon-size: 17px; clicked => { root.command("repeat"); } } }
             }
@@ -384,7 +398,7 @@ export component PlayerBar inherits Rectangle {
             spacing: 12px;
             VerticalLayout { alignment: center; IconButton { icon: Icons.heart; filled: root.liked; pop: true; tint: root.liked ? Theme.accent : Theme.muted; size: 30px; icon-size: 15px; clicked => { root.command("like"); } } }
             VerticalLayout { alignment: center; IconButton { icon: Icons.previous; filled: true; tint: Theme.text; size: 30px; icon-size: 15px; clicked => { root.command("previous"); } } }
-            PlayButton { size: 36px; paused: root.paused; clicked => { root.command("toggle"); } }
+            PlayButton { size: 36px; paused: root.paused; ring: root.play-ring; clicked => { root.command("toggle"); } }
             VerticalLayout { alignment: center; IconButton { icon: Icons.next; filled: true; tint: Theme.text; size: 30px; icon-size: 15px; clicked => { root.command("next"); } } }
             VerticalLayout { alignment: center; IconButton { icon: root.repeat == "One" ? Icons.repeat-one : Icons.repeat; active: root.repeat != "Off"; size: 30px; icon-size: 15px; clicked => { root.command("repeat"); } } }
         }

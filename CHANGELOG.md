@@ -2,6 +2,21 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.12.3 - 2026-12-13
+
+### Added
+- **Wave between songs:** on the now playing view, a colourful wave sweeps across the cover and carries it into the next song's.
+- **Light around the play button:** while music plays, a soft rainbow light circles the button, a little quicker and brighter on the beat.
+- **Liquid opening:** the player's cover flies up into the now playing view, stretching on its way like liquid.
+- **Beat glow:** the cover's colour breathes behind it with the bass, on the now playing view and the side panel.
+- **Cards float under the pointer,** leaning toward it with a soft shine across the cover.
+
+### Fixed
+- The now playing cover no longer jumps sideways for a moment when the song changes while its lyrics load, and moves smoothly when a song has none.
+- The play triangle is centred on the button, and the play and pause icons are crisp.
+- "Add to playlist" in the song menu lines up with the items above it.
+- In Search, the top results' captions share one left edge, with more room above the songs.
+
 ## 0.12.2 - 2026-12-13
 
 ### Changed

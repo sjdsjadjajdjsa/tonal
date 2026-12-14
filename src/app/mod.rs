@@ -5,6 +5,7 @@ mod controller;
 #[cfg(feature = "debug-hooks")]
 mod debug;
 mod discover;
+mod effects;
 mod equalizer;
 mod integrations;
 mod library_actions;

@@ -8,6 +8,10 @@ const ART: u32 = 640;
 /// The song whose large cover is on screen, so a resize redraws it without a blank frame.
 static SHOWN: parking_lot::Mutex<Option<String>> = parking_lot::Mutex::new(None);
 
+/// The large cover on screen and its song, for the wave that carries it into the next.
+type Cover = (String, slint::SharedPixelBuffer<slint::Rgba8Pixel>);
+static LAST: parking_lot::Mutex<Option<Cover>> = parking_lot::Mutex::new(None);
+
 impl Controller {
     /// Runs when the song changes and when the now playing view opens or closes.
     pub fn now_changed(&self, open: bool, art_size: f32) {
@@ -15,8 +19,17 @@ impl Controller {
         self.album_color(track.as_ref());
         let id = track.as_ref().filter(|_| open).map(|t| t.id.clone());
         if *SHOWN.lock() != id {
+            // A new song with the view open keeps the old cover until the new one
+            // arrives, so the wave can carry one into the other.
+            let keep = id.is_some() && LAST.lock().is_some();
             *SHOWN.lock() = None;
-            self.ui(|w| w.set_now_big_art(Default::default()));
+            if !keep {
+                *LAST.lock() = None;
+                self.ui(|w| {
+                    super::effects::stop_wave();
+                    w.set_now_big_art(Default::default());
+                });
+            }
         }
         let Some(track) = track.filter(|_| open) else {
             return;
@@ -62,8 +75,18 @@ impl Controller {
                             .as_ref()
                             .is_some_and(|t| t.id == track.id)
                     {
-                        *SHOWN.lock() = Some(track.id);
-                        w.set_now_big_art(slint::Image::from_rgba8(pixels));
+                        let old = LAST.lock().replace((track.id.clone(), pixels.clone()));
+                        *SHOWN.lock() = Some(track.id.clone());
+                        let motion = slint::ComponentHandle::global::<crate::Motion>(&w).get_on();
+                        match old {
+                            Some((was, old)) if was != track.id && motion => {
+                                super::effects::wave(&w, old, pixels);
+                            }
+                            _ => {
+                                super::effects::stop_wave();
+                                w.set_now_big_art(slint::Image::from_rgba8(pixels));
+                            }
+                        }
                     }
                 });
             }

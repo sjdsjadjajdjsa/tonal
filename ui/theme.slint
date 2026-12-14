@@ -275,12 +275,21 @@ export component Scrubber inherits Rectangle {
     /// The playhead glides between position updates instead of stepping once a
     /// second. `value` comes in seconds while the song plays.
     in property <bool> glide;
+    // Measured in real time since the last update, so a busy moment doesn't make it
+    // fall behind and then jump. Only read while playing, so a paused bar stays still.
+    private property <duration> updated;
     private property <float> ahead;
-    changed value => { root.ahead = 0; }
-    Timer {
-        interval: 33ms;
-        running: root.glide && root.playing && root.moving && !touch.pressed && root.ahead < 1;
-        triggered => { root.ahead = min(1, root.ahead + 0.033); }
+    changed value => {
+        root.updated = animation-tick();
+        root.ahead = 0;
+    }
+    // Stepped on the wave's frames, which run while the song plays, so the bar isn't
+    // redrawn on a clock of its own.
+    private property <length> flow-tick: Motion.flow;
+    changed flow-tick => {
+        if root.glide && root.playing && root.moving && !touch.pressed {
+            root.ahead = clamp((animation-tick() - root.updated) / 1s, 0, 1);
+        }
     }
     private property <float> shown: touch.pressed ? root.drag : min(root.maximum, root.value + root.ahead);
     private property <float> ratio: root.maximum > 0 ? clamp(root.shown / root.maximum, 0, 1) : 0;

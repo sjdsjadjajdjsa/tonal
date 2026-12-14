@@ -23,10 +23,22 @@ component Card inherits Rectangle {
     border-radius: Theme.radius-l;
     background: tap.has-hover ? Theme.surface : transparent;
     animate background { duration: 120ms; }
+    // Under the pointer the card floats up a little and leans toward it, with a soft
+    // shine following the pointer across the cover.
+    private property <bool> lifted: tap.has-hover && Motion.on;
+    private property <float> lean-x: self.lifted ? clamp(tap.mouse-x / max(1px, self.width), 0, 1) - 0.5 : 0;
+    private property <float> lean-y: self.lifted ? clamp(tap.mouse-y / max(1px, self.height), 0, 1) - 0.5 : 0;
+    animate lean-x, lean-y { duration: 260ms; easing: Ease.arrive; }
+    private property <float> lift: self.lifted ? 1 : 0;
+    animate lift { duration: 320ms; easing: Ease.spring; }
     VerticalLayout {
+        x: 4px * root.lean-x;
+        y: 4px * root.lean-y - 3px * root.lift;
+        width: root.width;
+        height: root.height;
         padding: 10px;
         spacing: 8px;
-        Rectangle {
+        art := Rectangle {
             height: self.width;
             border-radius: root.round ? self.width / 2 : Theme.radius-m;
             background: Theme.raised;
@@ -42,6 +54,16 @@ component Card inherits Rectangle {
                 height: 100%;
                 source: root.card.art;
                 image-fit: cover;
+            }
+            // The shine: a soft white glow that fades out well inside its box, kept
+            // clear of the cover's edges so its square box never shows.
+            if root.lift > 0.01: Rectangle {
+                width: parent.width * 0.6;
+                height: self.width;
+                x: parent.width * (0.5 + 0.36 * root.lean-x * 2 * 0.5) - self.width / 2;
+                y: parent.height * (0.5 + 0.36 * root.lean-y * 2 * 0.5) - self.height / 2;
+                opacity: root.lift;
+                background: @radial-gradient(circle, #ffffff40 0%, #ffffff18 40%, transparent 70%);
             }
         }
         VerticalLayout {

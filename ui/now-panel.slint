@@ -1,5 +1,6 @@
 import { Theme, Icons, Label, Icon, IconButton, Motion, Ease } from "theme.slint";
 import { TrackRow, Artwork } from "track-list.slint";
+import { WaveLook } from "visualizer.slint";
 import { LyricRow } from "views.slint";
 
 /// The playing song beside the page on wide windows: its cover, the lyrics around
@@ -10,6 +11,8 @@ export component NowPanel inherits Rectangle {
     in property <string> artist;
     in property <string> album;
     in property <bool> liked;
+    /// The cover's colour, for the glow behind it.
+    in property <color> accent: Theme.text;
     in property <[LyricRow]> lyrics;
     in property <int> lyric-index: -1;
     in property <[TrackRow]> queue;
@@ -56,6 +59,16 @@ export component NowPanel inherits Rectangle {
         Rectangle {
             height: self.width;
             border-radius: 12px;
+            // A halo of the cover's colour that breathes with the bass. It stays inside
+            // the panel's padding, so the panel's square clip never cuts it.
+            Rectangle {
+                private property <float> beat: Motion.on ? WaveLook.kick : 0;
+                width: parent.width + 24px;
+                height: self.width;
+                opacity: 0.5 + 0.5 * self.beat;
+                animate opacity { duration: 140ms; easing: ease-out; }
+                background: @radial-gradient(circle, root.accent.with-alpha(0.5) 0%, root.accent.with-alpha(0.45) 62%, transparent 70%);
+            }
             drop-shadow-blur: 24px;
             drop-shadow-offset-y: 10px;
             drop-shadow-color: #00000070;

@@ -19,7 +19,10 @@ thread_local! {
 pub fn set_playing(window: &AppWindow, playing: bool) {
     super::themes::set_paused(!playing);
     let listening = window.global::<crate::ThemeStudio>().get_listening();
+    let music = playing;
     let playing = playing && (window.get_waves() || listening);
+    // The play button's light draws on the waves' frames when they run.
+    super::effects::ring(window, music, playing);
     WAVES.with(|cell| {
         let mut slot = cell.borrow_mut();
         if slot.is_none() {
@@ -103,4 +106,5 @@ fn tick(window: &AppWindow) {
         window.set_eq_backdrop(frame.backdrop.into());
         window.global::<crate::WaveLook>().set_kick(frame.kick);
     });
+    super::effects::ring_frame(window);
 }

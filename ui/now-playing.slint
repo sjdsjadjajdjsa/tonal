@@ -1,7 +1,7 @@
-import { Theme, Icons, Label, Icon, IconButton } from "theme.slint";
+import { Theme, Icons, Label, Icon, IconButton, Motion } from "theme.slint";
 import { LinkText } from "track-list.slint";
 import { LyricsView, LyricRow } from "views.slint";
-import { Waves } from "visualizer.slint";
+import { Waves, WaveLook } from "visualizer.slint";
 
 /// The current song large: cover, names, the waves along the bottom and synced lyrics beside.
 export component NowPlayingView inherits Rectangle {
@@ -28,6 +28,11 @@ export component NowPlayingView inherits Rectangle {
     in property <length> top-inset;
     out property <length> stage-height: clamp(root.height * 0.3, 120px, 240px);
     out property <length> art-size: max(120px, min(root.column-width * 0.82, root.height - root.top - root.stage-height * 0.5 - 134px, 460px));
+    /// Hidden while the small cover flies up into its place (ui/app.slint).
+    in property <bool> hold-art;
+    /// Where the cover sits, for the cover flying in to land on.
+    out property <length> art-x: art-box.absolute-position.x - root.absolute-position.x;
+    out property <length> art-y: art-box.absolute-position.y - root.absolute-position.y;
     callback close();
     callback open-artist(int);
     callback open-album();
@@ -36,14 +41,40 @@ export component NowPlayingView inherits Rectangle {
     private property <length> top: 60px + root.top-inset;
     private property <length> pad-left: root.slim ? 28px : 56px;
     private property <length> pad-right: root.slim ? 24px : 48px;
-    private property <bool> side: root.lyrics.length > 0 && root.lyrics[0].time >= 0 && root.width >= 860px;
+    // Lyrics beside the cover. A new song's lyrics take a moment to load: the layout
+    // holds its place meanwhile, and only moves, gliding, once a song has none.
+    private property <bool> synced: root.lyrics.length > 0 && root.lyrics[0].time >= 0;
+    private property <bool> keep-side: root.synced;
+    changed synced => {
+        if root.synced {
+            root.keep-side = true;
+            settle-side.running = false;
+        } else {
+            settle-side.running = true;
+        }
+    }
+    settle-side := Timer {
+        interval: 2500ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.keep-side = root.synced;
+        }
+    }
+    private property <bool> side: root.keep-side && root.width >= 860px;
     // Cover and lyrics stay together in the middle on very wide windows.
     private property <length> content: min(root.width - root.pad-left - root.pad-right, 1180px);
     private property <length> left: (root.width - root.content) / 2;
-    private property <length> lyrics-width: root.side ? min(520px, root.content * 0.46) : 0px;
-    private property <length> column-width: root.content - (root.side ? root.lyrics-width + 48px : 0px);
+    private property <float> side-amount: root.side ? 1 : 0;
+    animate side-amount { duration: Motion.on ? 460ms : 0ms; easing: ease-in-out; }
+    private property <length> lyrics-width: min(520px, root.content * 0.46) * root.side-amount;
+    private property <length> column-width: root.content - (root.lyrics-width + 48px) * root.side-amount;
     private property <float> shown: 0;
-    init => { root.shown = 1; }
+    init => {
+        root.shown = 1;
+        // A plain value from here on, changed only as below.
+        root.keep-side = root.synced;
+    }
     animate shown { duration: 180ms; easing: ease-out; }
     opacity: root.shown;
 
@@ -76,10 +107,22 @@ export component NowPlayingView inherits Rectangle {
         spacing: 0px;
         HorizontalLayout {
             alignment: center;
-            Rectangle {
+            art-box := Rectangle {
                 width: root.art-size;
                 height: root.art-size;
+                // The cover's colour breathes behind it with the bass. Fades out well
+                // inside its box, so its square corners never show.
                 Rectangle {
+                    private property <float> beat: Motion.on ? WaveLook.kick : 0;
+                    width: root.art-size * (1.7 + 0.2 * self.beat);
+                    height: self.width;
+                    opacity: 0.6 + 0.4 * self.beat;
+                    animate width, opacity { duration: 140ms; easing: ease-out; }
+                    // The gradient's 100% is the box's corner; 70% is its inscribed circle.
+                    background: @radial-gradient(circle, root.accent.with-alpha(0.4) 0%, root.accent.with-alpha(0.22) 45%, transparent 68%);
+                }
+                Rectangle {
+                    opacity: root.hold-art ? 0 : 1;
                     width: root.art-size * (0.96 + 0.04 * root.shown);
                     height: self.width;
                     border-radius: Theme.radius-l;
@@ -144,11 +187,14 @@ export component NowPlayingView inherits Rectangle {
         }
     }
 
-    if root.side: LyricsView {
+    if root.side-amount > 0.01: LyricsView {
         x: root.left + root.content - self.width;
         y: root.top;
         width: root.lyrics-width;
         height: root.height - root.top - 24px;
+        // Blank, not "No lyrics", while the next song's lyrics load.
+        opacity: root.synced ? 1 : 0;
+        animate opacity { duration: Motion.on && root.synced ? 300ms : 0ms; }
         lines: root.lyrics;
         active: root.lyric-index;
         big: true;
