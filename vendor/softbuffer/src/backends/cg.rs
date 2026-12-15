@@ -118,6 +118,25 @@ pub struct CGImpl<D, W> {
     _display: PhantomData<D>,
 }
 
+/// Tonal: the colour space the window is shown in right now (AppKit gives a window its
+/// screen's colour space, and changes it when the window moves to another screen or
+/// that screen's profile changes). None on UIKit or before the view has a window.
+fn window_color_space<W: HasWindowHandle>(window: &W) -> Option<CFRetained<CGColorSpace>> {
+    let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
+        return None;
+    };
+    // SAFETY: `WindowHandle` guarantees a valid `NSView`. `-[NSView window]` and
+    // `-[NSWindow colorSpace]` return optional objects; `-[NSColorSpace CGColorSpace]`
+    // returns a `CGColorSpaceRef` the colour space owns, retained here before use.
+    unsafe {
+        let view: &NSObject = handle.ns_view.cast().as_ref();
+        let ns_window: Option<Retained<NSObject>> = msg_send![view, window];
+        let space: Option<Retained<NSObject>> = msg_send![&*ns_window?, colorSpace];
+        let cg: *mut CGColorSpace = msg_send![&*space?, CGColorSpace];
+        NonNull::new(cg).map(|cg| CFRetained::retain(cg))
+    }
+}
+
 impl<D, W> Drop for CGImpl<D, W> {
     fn drop(&mut self) {
         // SAFETY: Registered in `new`, must be removed before the observer is deallocated.
@@ -232,10 +251,11 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> SurfaceInterface<D, W> for CGImpl<
         layer.setContentsGravity(unsafe { kCAGravityTopLeft });
 
         // Initialize color space here, to reduce work later on.
-        // Tonal: tag frames with the main display's colour space. With device RGB,
-        // Core Animation colour-converted every whole frame on the CPU.
-        let color_space =
-            objc2_core_graphics::CGDisplayCopyColorSpace(objc2_core_graphics::CGMainDisplayID());
+        // Tonal: tag frames with the colour space they are shown in. With device RGB (or
+        // any other mismatch), Core Animation colour-converts every whole frame on the CPU.
+        let color_space = window_color_space(&window_src).unwrap_or_else(|| {
+            objc2_core_graphics::CGDisplayCopyColorSpace(objc2_core_graphics::CGMainDisplayID())
+        });
 
         // Grab initial width and height from the layer (whose properties have just been initialized
         // by the observer using `NSKeyValueObservingOptionInitial`).
@@ -357,6 +377,14 @@ impl<D: HasDisplayHandle, W: HasWindowHandle> BufferInterface for BufferImpl<'_,
                 | CGImageByteOrderInfo::Order32Little.0
                 | CGImagePixelFormatInfo::Packed.0,
         );
+
+        // Tonal: follow the window's colour space as it changes (another screen, a new
+        // display profile, a display reconnected after sleep), so frames keep matching.
+        if let Some(space) = window_color_space(&self.imp.window_handle) {
+            if space != self.imp.color_space {
+                self.imp.color_space = space;
+            }
+        }
 
         let image = unsafe {
             CGImage::new(
