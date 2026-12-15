@@ -186,10 +186,10 @@ fn same_curve(a: &EqPreset, b: &EqPreset) -> bool {
 }
 
 /// Name of the output playing now: the chosen device, or the system's default.
-fn output_name(settings: &Settings) -> Option<String> {
+fn output_name(audio_device: &str) -> Option<String> {
     use cpal::traits::{DeviceTrait, HostTrait};
-    if !settings.audio_device.is_empty() {
-        return Some(settings.audio_device.clone());
+    if !audio_device.is_empty() {
+        return Some(audio_device.to_owned());
     }
     let device = cpal::default_host().default_output_device()?;
     Some(device.description().ok()?.name().to_owned())
@@ -437,8 +437,17 @@ impl Controller {
         tokio::spawn(async move {
             let mut last: Option<String> = None;
             loop {
-                let settings = this.state.lock().settings.clone();
-                let name = tokio::task::spawn_blocking(move || output_name(&settings))
+                // Nothing to follow while paused: asking the audio system every two
+                // seconds would keep an idle Tonal waking up for no reason.
+                let (paused, device) = {
+                    let s = this.state.lock();
+                    (s.paused, s.settings.audio_device.clone())
+                };
+                if paused && last.is_some() {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    continue;
+                }
+                let name = tokio::task::spawn_blocking(move || output_name(&device))
                     .await
                     .ok()
                     .flatten();

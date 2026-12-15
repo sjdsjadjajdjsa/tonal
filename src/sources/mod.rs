@@ -122,7 +122,7 @@ pub async fn playable_check(url: &str) -> Result<(), String> {
     let mut command = ytdlp();
     command
         .args(["--simulate", "--no-warnings", "--no-playlist"])
-        .args(["-f", "bestaudio/best", url])
+        .args(["-f", "bestaudio/best", "--", url])
         .kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(60), command.output())
         .await

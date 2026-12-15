@@ -237,7 +237,7 @@ impl Controller {
             match update::notes_for(VERSION).await {
                 Ok(notes) if !notes.is_empty() => this.show_notes(VERSION.into(), notes, None),
                 _ => {
-                    let _ = open::that(update::tag_page(VERSION));
+                    let _ = open::that_detached(update::tag_page(VERSION));
                 }
             }
         });
@@ -290,7 +290,7 @@ impl Controller {
         match action {
             Action::Close => {}
             Action::OpenUrl(url) => {
-                if let Err(e) = open::that(url) {
+                if let Err(e) = open::that_detached(url) {
                     log::warn!("Opening {url}: {e}");
                 }
             }

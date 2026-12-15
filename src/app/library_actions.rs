@@ -278,7 +278,7 @@ impl Controller {
                     "INSTALL" => self.update_tonal(),
                     "GITHUB" => {
                         let page = self.state.lock().notes_page.clone();
-                        let _ = open::that(page);
+                        let _ = open::that_detached(page);
                     }
                     _ => {}
                 }

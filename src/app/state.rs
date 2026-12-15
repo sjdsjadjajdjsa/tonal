@@ -36,6 +36,11 @@ pub struct State {
     pub skipped_now: std::collections::HashSet<String>,
     /// The song that last played to its end, so moving on from it isn't a skip.
     pub finished: Option<String>,
+    /// The song that last failed to load, so moving on from it isn't a skip.
+    pub failed: Option<String>,
+    /// A restored song isn't a play (or a scrobbler "now playing") until it
+    /// actually plays, so reopening Tonal doesn't count it again.
+    pub unrecorded: Option<crate::model::Track>,
     /// The artists and albums the last search found, in its "Top results" row.
     pub found: Vec<super::browse::Nav>,
     /// The cover behind the album backdrop, so songs from one album keep it.
@@ -91,6 +96,8 @@ impl State {
             autoplay_ids: Default::default(),
             skipped_now: Default::default(),
             finished: None,
+            failed: None,
+            unrecorded: None,
             warned_youtube_runtime: false,
             youtube_retried: Default::default(),
             swapped: Default::default(),

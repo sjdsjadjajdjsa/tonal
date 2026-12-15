@@ -412,6 +412,7 @@ async fn probe(url: &str, strategy: Strategy) -> Result<(), String> {
         "--no-warnings",
         "-f",
         "bestaudio/best",
+        "--",
         url,
     ]);
     let output = tokio::time::timeout(Duration::from_secs(60), command.output())

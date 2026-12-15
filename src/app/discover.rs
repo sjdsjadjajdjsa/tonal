@@ -328,7 +328,7 @@ impl Controller {
             if let Err(e) = this.library.save_json(RELEASES_KEY, &saved) {
                 log::warn!("New releases: {e:#}");
             }
-            let generation = this.state.lock().generation;
+            // The page they were fetched for: once Home is left they wait in the cache.
             this.show_releases(generation, albums);
         });
     }

@@ -204,14 +204,18 @@ impl Controller {
                         self.check_youtube_runtime();
                     }
                 }
-                let (previous, listened, finished) = {
+                let (previous, listened, finished, deferred) = {
                     let mut s = self.state.lock();
                     let previous = s.current.clone();
-                    let finished = s
-                        .finished
-                        .take()
-                        .is_some_and(|id| previous.as_ref().is_some_and(|p| p.id == id));
-                    (previous, s.played, finished)
+                    let was = |id: Option<String>| {
+                        id.is_some_and(|id| previous.as_ref().is_some_and(|p| p.id == id))
+                    };
+                    let finished = was(s.finished.take());
+                    let failed = was(s.failed.take());
+                    let deferred =
+                        s.restore_position.is_some() || (s.paused && s.unrecorded.is_some());
+                    s.unrecorded = None;
+                    (previous, s.played, finished || failed, deferred)
                 };
                 self.note_skip(previous, listened, finished, track.as_ref());
                 let initial_position = {
@@ -267,8 +271,11 @@ impl Controller {
                     self.state.lock().ambient_url = None;
                 }
                 if let Some(t) = track {
-                    self.result(self.library.record_play(&t));
-                    self.result(self.library.upsert_tracks(std::slice::from_ref(&t)));
+                    if deferred {
+                        self.state.lock().unrecorded = Some(t.clone());
+                    } else {
+                        self.record_play(&t);
+                    }
                     let this = self.clone();
                     let artwork = t.clone();
                     tokio::spawn(async move {
@@ -287,12 +294,6 @@ impl Controller {
                     });
                     self.load_ambient(t.artwork_url.clone(), t.id.clone());
                     self.load_panel_art(t.artwork_url.clone(), t.id.clone());
-                    let this = self.clone();
-                    let playing = t.clone();
-                    tokio::spawn(async move {
-                        let scrobbler = this.scrobbler.lock().clone();
-                        this.result(scrobbler.now_playing(&playing).await);
-                    });
                     let this = self.clone();
                     tokio::spawn(async move {
                         let lyrics = match crate::integrations::lyrics::fetch(&t).await {
@@ -391,11 +392,15 @@ impl Controller {
                 });
             }
             PlayerEvent::Paused(paused) => {
-                let pos = {
+                let (pos, unrecorded) = {
                     let mut s = self.state.lock();
                     s.paused = paused;
-                    s.position
+                    let unrecorded = if paused { None } else { s.unrecorded.take() };
+                    (s.position, unrecorded)
                 };
+                if let Some(t) = unrecorded {
+                    self.record_play(&t);
+                }
                 self.media.set_playback(!paused, pos);
                 self.discord_update();
                 self.ui(move |w| {
@@ -452,8 +457,21 @@ impl Controller {
                 }
                 None => self.status(error),
             },
-            PlayerEvent::LoadFailed { key, track, error } => self.recover(key, track, error),
+            PlayerEvent::LoadFailed { key, track, error } => {
+                self.state.lock().failed = Some(track.id.clone());
+                self.recover(key, track, error)
+            }
         }
+    }
+    /// Counts a play and tells the scrobblers what's playing.
+    fn record_play(&self, track: &Track) {
+        self.result(self.library.record_play(track));
+        let this = self.clone();
+        let playing = track.clone();
+        tokio::spawn(async move {
+            let scrobbler = this.scrobbler.lock().clone();
+            this.result(scrobbler.now_playing(&playing).await);
+        });
     }
     /// True while queue entry `key` is still the current song. The entry is found
     /// by its stable key, so moving it or toggling shuffle does not lose it.

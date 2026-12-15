@@ -141,7 +141,16 @@ fn tracks_query(
 
 impl Library {
     pub fn open_default() -> anyhow::Result<Self> {
-        Self::open(&crate::model::paths::data_dir().join("library.db"))
+        let path = crate::model::paths::data_dir().join("library.db");
+        let library = Self::open(&path)?;
+        // It holds the Spotify, Last.fm and ListenBrainz tokens: owner only. SQLite
+        // gives its -wal and -shm files the same mode.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(library)
     }
 
     pub fn open(path: &Path) -> anyhow::Result<Self> {
@@ -224,6 +233,21 @@ impl Library {
                 |r| r.get(0),
             )
             .unwrap_or(false)
+    }
+
+    /// Which of `ids` are liked: one lock and one prepared query for a whole list.
+    pub fn liked_among<'a>(
+        &self,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> std::collections::HashSet<String> {
+        let conn = self.conn.lock();
+        let Ok(mut query) = conn.prepare_cached("SELECT 1 FROM liked WHERE track_id=?1") else {
+            return Default::default();
+        };
+        ids.into_iter()
+            .filter(|id| query.exists([id]).unwrap_or(false))
+            .map(str::to_owned)
+            .collect()
     }
 
     pub fn liked(&self) -> anyhow::Result<Vec<Track>> {
@@ -768,6 +792,18 @@ mod tests {
             play_url: format!("https://youtu.be/{id}"),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn liked_among_matches_is_liked() -> anyhow::Result<()> {
+        let db = Db::new();
+        let l = &db.library;
+        let (a, b) = (track("a"), track("b"));
+        l.set_liked(&a, true)?;
+        let found = l.liked_among([a.id.as_str(), b.id.as_str(), "nope"]);
+        assert_eq!(found.len(), 1);
+        assert!(found.contains(&a.id) && l.is_liked(&a.id) && !l.is_liked(&b.id));
+        Ok(())
     }
 
     #[test]
