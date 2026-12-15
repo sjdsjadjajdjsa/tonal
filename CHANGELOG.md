@@ -2,6 +2,24 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Faster
+- **Glass panels cost much less to draw:** the frosted glass is drawn only behind each panel instead of across the whole window, about 40% less CPU for a live Glass theme at the same clock speed.
+- **macOS:** frames follow the colour profile of the screen the window is on, so a second screen or a profile change no longer makes macOS convert every frame (about 8% of the main thread).
+- **macOS:** the helper that stops mpv if Tonal crashes no longer wakes up every second, and nothing asks for the audio device while paused.
+- Long song lists check which songs you liked in one go instead of one by one.
+
+### Fixed
+- A song restored when Tonal opens no longer starts playing on its own if YouTube refuses it and a copy is found elsewhere, and it only counts as a play (and goes to Last.fm or ListenBrainz) once you actually play it.
+- A song that fails to load no longer counts as a skip, so autoplay doesn't start avoiding its artist.
+- With crossfade on, a next song that fails to load is no longer retried many times a second, and one that hangs gives up after 45 seconds like any other.
+- Scrobbles waiting to be retried are no longer dropped when only one of Last.fm and ListenBrainz is set up.
+- Right after resizing the window, the glass behind the sidebar and the player bar stays in place.
+- Updates are checked against the release's checksums before they are installed, and builds for other processors (Intel Macs, ARM Linux) no longer offer one they can't run.
+- A shared theme file can only use the picture inside it, never a file elsewhere on your computer.
+- Interface sounds come back after an audio device was missing, and a quick pause and resume on a Mac no longer leaves an extra visualizer running.
+
 ## 0.12.3 - 2026-12-13
 
 ### Added
