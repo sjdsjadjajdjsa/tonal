@@ -7,14 +7,14 @@ import { Dialog, Palette, PaletteItem, ShortcutsSheet } from "dialogs.slint";
 import { ArtistView, AlbumView, AlbumGrid, StatsView, CardRow, CardGrid, MixTile, MixCard } from "browse.slint";
 import { EqPanel } from "equalizer.slint";
 import { NowPlayingView } from "now-playing.slint";
-import { ThemesView, ThemeStudio, ThemeCard, PaletteRow } from "themes.slint";
+import { ThemesView, ThemeStudio, ThemeCard, PaletteRow, FrostPanel } from "themes.slint";
 
 import { WaveLook } from "visualizer.slint";
 import { ScrollView } from "scroll.slint";
 import { Notices, Notice } from "notices.slint";
 import { Ambient } from "ambient.slint";
 import { NowPanel } from "now-panel.slint";
-export { Notice, PaletteItem, TrackRow, TrackMenu, CardMenu, Menus, PlaylistRow, SettingRow, LyricRow, CardRow, Theme, ThemeStudio, ThemeCard, PaletteRow, WaveLook, Motion }
+export { Notice, PaletteItem, TrackRow, TrackMenu, CardMenu, Menus, PlaylistRow, SettingRow, LyricRow, CardRow, Theme, ThemeStudio, ThemeCard, PaletteRow, FrostPanel, WaveLook, Motion }
 
 export component AppWindow inherits Window {
     in property <string> window-title: "Tonal";
@@ -444,15 +444,31 @@ export component AppWindow inherits Window {
             background: @radial-gradient(circle, root.wave-accent.with-alpha(0.12) 0%, root.wave-accent.with-alpha(0.04) 50%, transparent 80%);
         }
     }
-    // Frosted glass behind the floating panels: the scene blurred, with the panels'
-    // rounded shapes cut into the picture itself (src/app/themes.rs `frost_mask`), as
-    // the software renderer clips only to square boxes.
-    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini: Image {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-        source: ThemeStudio.frost;
+    // Frosted glass behind the floating panels: cropped to each panel's own box with
+    // rounded corners cut into its alpha (src/app/themes.rs `reshape_frost`), so the
+    // software renderer never blends transparent pixels across the rest of the window.
+    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini && ThemeStudio.frost-sidebar.width > 0px: Image {
+        x: ThemeStudio.frost-sidebar.x;
+        y: ThemeStudio.frost-sidebar.y;
+        width: ThemeStudio.frost-sidebar.width;
+        height: ThemeStudio.frost-sidebar.height;
+        source: ThemeStudio.frost-sidebar.image;
+        image-fit: fill;
+    }
+    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini && ThemeStudio.frost-bar.width > 0px: Image {
+        x: ThemeStudio.frost-bar.x;
+        y: ThemeStudio.frost-bar.y;
+        width: ThemeStudio.frost-bar.width;
+        height: ThemeStudio.frost-bar.height;
+        source: ThemeStudio.frost-bar.image;
+        image-fit: fill;
+    }
+    if ThemeStudio.on && ThemeStudio.style == 1 && !root.mini && ThemeStudio.frost-side.width > 0px: Image {
+        x: ThemeStudio.frost-side.x;
+        y: ThemeStudio.frost-side.y;
+        width: ThemeStudio.frost-side.width;
+        height: ThemeStudio.frost-side.height;
+        source: ThemeStudio.frost-side.image;
         image-fit: fill;
     }
     forward-focus: keys;
