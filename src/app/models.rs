@@ -10,6 +10,7 @@ pub fn time(seconds: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 pub fn rows(library: &Library, tracks: &[Track]) -> Vec<TrackRow> {
+    let liked = library.liked_among(tracks.iter().map(|t| t.id.as_str()));
     tracks
         .iter()
         .map(|t| TrackRow {
@@ -24,7 +25,7 @@ pub fn rows(library: &Library, tracks: &[Track]) -> Vec<TrackRow> {
                 .unwrap_or_default()
                 .into(),
             source: t.source.label().into(),
-            liked: library.is_liked(&t.id),
+            liked: liked.contains(&t.id),
             artists: ModelRc::new(VecModel::from(
                 t.artists()
                     .into_iter()

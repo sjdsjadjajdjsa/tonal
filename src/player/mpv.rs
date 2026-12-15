@@ -35,20 +35,47 @@ fn lean_config() -> Option<&'static std::path::Path> {
 const LEAN: &str = "osc=no\ninput-default-bindings=no\nload-stats-overlay=no\nload-console=no\nload-osd-console=no\nload-select=no\nload-positioning=no\nload-commands=no\nload-context-menu=no\n";
 
 /// Linux kills mpv through PR_SET_PDEATHSIG and Windows through a Job Object
-/// (src/job.rs). macOS has neither, so a small shell loop stops mpv once Tonal is
-/// gone, even after Cmd+Q or a crash.
+/// (src/job.rs). macOS has neither, so a small shell stops mpv once Tonal is gone,
+/// even after Cmd+Q or a crash. It waits on a pipe whose write end only Tonal holds
+/// (close-on-exec), so it sleeps in `read` until the kernel closes that end with
+/// Tonal, instead of waking every second to check. The watcher dies with its `Mpv`.
 #[cfg(all(unix, not(target_os = "linux")))]
-fn stop_with_parent(mpv: u32) {
-    let script = format!(
-        "while kill -0 {tonal} 2>/dev/null; do kill -0 {mpv} 2>/dev/null || exit 0; sleep 1; done; kill {mpv} 2>/dev/null",
-        tonal = std::process::id()
-    );
-    let _ = Command::new("/bin/sh")
-        .args(["-c", &script])
-        .stdin(Stdio::null())
+fn stop_with_parent(mpv: u32) -> Option<Child> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    static READ_END: std::sync::OnceLock<Option<OwnedFd>> = std::sync::OnceLock::new();
+    let read = READ_END
+        .get_or_init(|| {
+            let mut fds = [0; 2];
+            // SAFETY: pipe() fills both descriptors on success; each is used once.
+            unsafe {
+                if libc::pipe(fds.as_mut_ptr()) != 0 {
+                    return None;
+                }
+                libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC);
+                libc::fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC);
+                // The write end stays open, unowned, until the process exits.
+                Some(OwnedFd::from_raw_fd(fds[0]))
+            }
+        })
+        .as_ref()?;
+    Command::new("/bin/sh")
+        .args(["-c", &format!("read _; kill {mpv} 2>/dev/null")])
+        .stdin(Stdio::from(read.try_clone().ok()?))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .kill_on_drop(true)
+        .spawn()
+        .ok()
+}
+
+/// Where mpv's IPC socket goes. On Linux the temp folder is /tmp, which every user
+/// shares, so the private runtime folder (XDG_RUNTIME_DIR, mode 0700) comes first.
+#[cfg(unix)]
+fn socket_dir() -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute() && dir.is_dir())
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 #[cfg(test)]
@@ -195,6 +222,8 @@ pub(super) async fn audio_devices() -> Vec<AudioDevice> {
 pub(super) struct Mpv {
     pub id: u64,
     child: Child,
+    /// The shell that stops mpv if Tonal dies first (macOS only).
+    watcher: Option<Child>,
     writer: Box<dyn AsyncWrite + Unpin + Send>,
     reader: JoinHandle<()>,
     socket: Option<PathBuf>,
@@ -209,7 +238,7 @@ impl Mpv {
     pub async fn spawn(events: UnboundedSender<Message>, launch: &Launch) -> Result<Self> {
         let id = NEXT_SOCKET.fetch_add(1, Ordering::Relaxed);
         #[cfg(unix)]
-        let endpoint = std::env::temp_dir().join(format!("tonal-{}-{id}.sock", std::process::id()));
+        let endpoint = socket_dir().join(format!("tonal-{}-{id}.sock", std::process::id()));
         #[cfg(windows)]
         let endpoint = PathBuf::from(format!(r"\\.\pipe\tonal-{}-{id}", std::process::id()));
         let mut command = Command::new("mpv");
@@ -280,9 +309,9 @@ impl Mpv {
             .spawn()
             .context("could not start mpv (is it installed?)")?;
         #[cfg(all(unix, not(target_os = "linux")))]
-        if let Some(pid) = child.id() {
-            stop_with_parent(pid);
-        }
+        let watcher = child.id().and_then(stop_with_parent);
+        #[cfg(not(all(unix, not(target_os = "linux"))))]
+        let watcher = None;
         #[cfg(windows)]
         crate::job::adopt(child.raw_handle());
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -381,6 +410,7 @@ impl Mpv {
         let mut mpv = Self {
             id,
             child,
+            watcher,
             writer: Box::new(write),
             reader,
             requests,
@@ -539,6 +569,9 @@ impl Mpv {
     pub async fn shutdown(&mut self) {
         self.reader.abort();
         let _ = self.child.kill().await;
+        if let Some(watcher) = &mut self.watcher {
+            let _ = watcher.start_kill();
+        }
     }
 }
 

@@ -1,7 +1,7 @@
 use super::controller::Controller;
 use crate::scenes::render::{self, Renderer};
 use crate::scenes::{self, Audio, Preset, React, Scene, Style, media};
-use crate::{AppWindow, PaletteRow, ThemeCard, ThemeStudio};
+use crate::{AppWindow, FrostPanel, PaletteRow, ThemeCard, ThemeStudio};
 use parking_lot::{Condvar, Mutex};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::path::PathBuf;
@@ -204,104 +204,210 @@ pub fn flush(w: &AppWindow) {
 fn show_frame(w: &AppWindow, frame: render::Frame, e: &Engine) {
     let studio = w.global::<ThemeStudio>();
     studio.set_image(Image::from_rgb8(frame.image));
-    if let Some(frost) = frame.frost {
-        LAST_FROST.with(|f| *f.borrow_mut() = Some(frost));
-        reshape_frost(w);
+    let size = w.window().size();
+    let win_size = (size.width, size.height);
+    match frame.frost {
+        Some(frost) => {
+            let same = LAST_FROST.with(|f| {
+                f.borrow().as_ref().is_some_and(|prev| {
+                    prev.buf.as_slice().as_ptr() == frost.as_slice().as_ptr()
+                        && prev.buf.width() == frost.width()
+                        && prev.buf.height() == frost.height()
+                        && prev.win_size == win_size
+                })
+            });
+            if !same {
+                LAST_FROST.with(|f| {
+                    *f.borrow_mut() = Some(LastFrost {
+                        buf: frost,
+                        win_size,
+                    })
+                });
+                reshape_frost(w);
+            }
+        }
+        None => {
+            let had = LAST_FROST.with(|f| f.borrow_mut().take().is_some());
+            if had {
+                clear_frost_panels(&studio);
+            }
+        }
     }
     studio.set_on(true);
-    let size = w.window().size();
-    e.wanted.lock().size = (size.width, size.height);
+    e.wanted.lock().size = win_size;
     e.busy.store(false, Ordering::Release);
 }
+
+struct LastFrost {
+    buf: slint::SharedPixelBuffer<slint::Rgb8Pixel>,
+    win_size: (u32, u32),
+}
+
+#[derive(Default)]
+struct PanelMask {
+    key: [i32; 7],
+    x0: usize,
+    y0: usize,
+    sw: usize,
+    sh: usize,
+    alpha: Vec<u8>,
+}
+
 thread_local! {
-    /// The last frosted copy of the scene, kept to cut again when panels move.
-    static LAST_FROST: std::cell::RefCell<Option<slint::SharedPixelBuffer<slint::Rgb8Pixel>>> =
+    /// The last frosted copy of the scene and window size it was cut for.
+    static LAST_FROST: std::cell::RefCell<Option<LastFrost>> =
         const { std::cell::RefCell::new(None) };
-    /// The shape cut into it: the panels' layout it was made for, and its alpha.
-    static FROST_MASK: std::cell::RefCell<(Vec<i32>, Vec<u8>)> =
-        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+    /// Cached rounded-corner alpha masks for the three floating panels (sidebar, bar, side).
+    static FROST_MASKS: std::cell::RefCell<[PanelMask; 3]> =
+        const { std::cell::RefCell::new([
+            PanelMask { key: [0; 7], x0: 0, y0: 0, sw: 0, sh: 0, alpha: Vec::new() },
+            PanelMask { key: [0; 7], x0: 0, y0: 0, sw: 0, sh: 0, alpha: Vec::new() },
+            PanelMask { key: [0; 7], x0: 0, y0: 0, sw: 0, sh: 0, alpha: Vec::new() },
+        ]) };
+}
+
+fn clear_frost_panels(studio: &ThemeStudio<'_>) {
+    studio.set_frost_sidebar(FrostPanel::default());
+    studio.set_frost_bar(FrostPanel::default());
+    studio.set_frost_side(FrostPanel::default());
 }
 
 /// Shows the frosted glass for the panels where they are now (the window calls this
 /// when they move, and each new frame does).
 pub fn reshape_frost(w: &AppWindow) {
-    let Some(frost) = LAST_FROST.with(|f| f.borrow().clone()) else {
+    let Some(frost) = LAST_FROST.with(|f| f.borrow().as_ref().map(|last| last.buf.clone())) else {
         return;
     };
     let (fw, fh) = (frost.width() as usize, frost.height() as usize);
-    let width = (w.window().size().width as f32 / w.window().scale_factor()).max(1.0);
-    let k = fw as f32 / width;
-    let gap = w.get_gap();
-    // Panels in frost pixels: x, y, width, height and corner radius.
-    let bar_y = w.get_frost_bar_y();
-    let mut panels = vec![(gap, gap, w.get_frost_sidebar_w(), bar_y - gap * 2.0, 16.0)];
-    panels.push((
-        w.get_frost_bar_x(),
-        bar_y,
-        w.get_frost_bar_w(),
-        w.get_frost_bar_h(),
-        22.0,
-    ));
-    let side = w.get_frost_side_w();
-    if side > 0.0 {
-        panels.push((width - gap - side, gap, side, bar_y - gap * 2.0, 16.0));
+    if fw == 0 || fh == 0 {
+        return;
     }
-    let panels: Vec<[f32; 5]> = panels
-        .into_iter()
-        .filter(|p| p.2 > 0.0 && p.3 > 0.0)
-        .map(|(x, y, pw, ph, r)| [x * k, y * k, pw * k, ph * k, r * k])
-        .collect();
-    let key: Vec<i32> = [fw as i32, fh as i32]
-        .into_iter()
-        .chain(panels.iter().flatten().map(|v| (v * 4.0) as i32))
-        .collect();
-    let mut out = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(fw as u32, fh as u32);
-    FROST_MASK.with(|m| {
-        let mut m = m.borrow_mut();
-        if m.0 != key {
-            *m = (key, frost_mask(fw, fh, &panels));
-        }
-        for ((o, p), a) in out
-            .make_mut_slice()
-            .iter_mut()
-            .zip(frost.as_slice())
-            .zip(&m.1)
-        {
-            *o = slint::Rgba8Pixel {
-                r: p.r,
-                g: p.g,
-                b: p.b,
-                a: *a,
-            };
-        }
+    let sf = w.window().scale_factor().max(0.1);
+    let win_size = w.window().size();
+    let win_w = (win_size.width as f32 / sf).max(1.0);
+    let win_h = (win_size.height as f32 / sf).max(1.0);
+    let kx = fw as f32 / win_w;
+    let ky = fh as f32 / win_h;
+    let kr = kx.min(ky);
+    let gap = w.get_gap();
+    let bar_y = w.get_frost_bar_y();
+    let side = w.get_frost_side_w();
+    // Panels in logical pixels: [x, y, width, height, corner radius].
+    let specs: [[f32; 5]; 3] = [
+        [gap, gap, w.get_frost_sidebar_w(), bar_y - gap * 2.0, 16.0],
+        [
+            w.get_frost_bar_x(),
+            bar_y,
+            w.get_frost_bar_w(),
+            w.get_frost_bar_h(),
+            22.0,
+        ],
+        if side > 0.0 {
+            [win_w - gap - side, gap, side, bar_y - gap * 2.0, 16.0]
+        } else {
+            [0.0; 5]
+        },
+    ];
+    let src = frost.as_slice();
+    let scale_x = win_w / fw as f32;
+    let scale_y = win_h / fh as f32;
+    let panels = FROST_MASKS.with(|masks| {
+        let mut masks = masks.borrow_mut();
+        std::array::from_fn::<FrostPanel, 3, _>(|idx| {
+            let [lx, ly, lw, lh, lr] = specs[idx];
+            if lw <= 0.0 || lh <= 0.0 {
+                return FrostPanel::default();
+            }
+            let p = [lx * kx, ly * ky, lw * kx, lh * ky, lr * kr];
+            let key = [
+                fw as i32,
+                fh as i32,
+                (p[0] * 4.0) as i32,
+                (p[1] * 4.0) as i32,
+                (p[2] * 4.0) as i32,
+                (p[3] * 4.0) as i32,
+                (p[4] * 4.0) as i32,
+            ];
+            let mask = &mut masks[idx];
+            if mask.key != key {
+                *mask = panel_frost_mask(fw, fh, p, key);
+            }
+            if mask.sw == 0 || mask.sh == 0 {
+                return FrostPanel::default();
+            }
+            let mut out =
+                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(mask.sw as u32, mask.sh as u32);
+            let dst = out.make_mut_slice();
+            for row in 0..mask.sh {
+                let src_row =
+                    &src[(mask.y0 + row) * fw + mask.x0..(mask.y0 + row) * fw + mask.x0 + mask.sw];
+                let alpha_row = &mask.alpha[row * mask.sw..(row + 1) * mask.sw];
+                let dst_row = &mut dst[row * mask.sw..(row + 1) * mask.sw];
+                for ((o, s), &a) in dst_row.iter_mut().zip(src_row).zip(alpha_row) {
+                    *o = slint::Rgba8Pixel {
+                        r: s.r,
+                        g: s.g,
+                        b: s.b,
+                        a,
+                    };
+                }
+            }
+            FrostPanel {
+                image: Image::from_rgba8(out),
+                x: mask.x0 as f32 * scale_x,
+                y: mask.y0 as f32 * scale_y,
+                width: mask.sw as f32 * scale_x,
+                height: mask.sh as f32 * scale_y,
+            }
+        })
     });
-    w.global::<ThemeStudio>().set_frost(Image::from_rgba8(out));
+    let studio = w.global::<ThemeStudio>();
+    studio.set_frost_sidebar(panels[0].clone());
+    studio.set_frost_bar(panels[1].clone());
+    studio.set_frost_side(panels[2].clone());
 }
 
-/// Opaque inside the rounded panels, clear outside, with a soft pixel at the edge.
-fn frost_mask(w: usize, h: usize, panels: &[[f32; 5]]) -> Vec<u8> {
-    let mut alpha = vec![0u8; w * h];
-    for &[px, py, pw, ph, r] in panels {
-        let r = r.min(pw / 2.0).min(ph / 2.0);
-        let (x0, y0) = (px.floor().max(0.0) as usize, py.floor().max(0.0) as usize);
-        let (x1, y1) = (
-            ((px + pw).ceil() as usize).min(w),
-            ((py + ph).ceil() as usize).min(h),
-        );
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
-                // Distance outside the rounded rectangle; negative inside.
-                let qx = (cx - (px + pw / 2.0)).abs() - (pw / 2.0 - r);
-                let qy = (cy - (py + ph / 2.0)).abs() - (ph / 2.0 - r);
-                let out = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - r;
-                let a = (0.5 - out).clamp(0.0, 1.0);
-                let slot = &mut alpha[y * w + x];
-                *slot = (*slot).max((a * 255.0) as u8);
-            }
+/// Opaque inside one rounded panel's tight bounding box, clear outside, with a soft pixel edge.
+fn panel_frost_mask(w: usize, h: usize, [px, py, pw, ph, r]: [f32; 5], key: [i32; 7]) -> PanelMask {
+    let r = r.min(pw / 2.0).min(ph / 2.0);
+    let x0 = px.floor().max(0.0) as usize;
+    let y0 = py.floor().max(0.0) as usize;
+    let x1 = ((px + pw).ceil() as usize).min(w);
+    let y1 = ((py + ph).ceil() as usize).min(h);
+    if x0 >= x1 || y0 >= y1 {
+        return PanelMask {
+            key,
+            x0: 0,
+            y0: 0,
+            sw: 0,
+            sh: 0,
+            alpha: Vec::new(),
+        };
+    }
+    let (sw, sh) = (x1 - x0, y1 - y0);
+    let mut alpha = vec![0u8; sw * sh];
+    let (half_w, half_h) = (pw / 2.0, ph / 2.0);
+    let (mid_x, mid_y) = (px + half_w, py + half_h);
+    let (inner_w, inner_h) = (half_w - r, half_h - r);
+    for y in y0..y1 {
+        let qy = (y as f32 + 0.5 - mid_y).abs() - inner_h;
+        let row = &mut alpha[(y - y0) * sw..(y - y0 + 1) * sw];
+        for (dx, slot) in row.iter_mut().enumerate() {
+            let x = x0 + dx;
+            let qx = (x as f32 + 0.5 - mid_x).abs() - inner_w;
+            let out = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - r;
+            let a = (0.5 - out).clamp(0.0, 1.0);
+            *slot = (a * 255.0) as u8;
         }
     }
-    alpha
+    PanelMask {
+        key,
+        x0,
+        y0,
+        sw,
+        sh,
+        alpha,
+    }
 }
 
 fn post_thumb(
@@ -333,7 +439,7 @@ fn clear(weak: &slint::Weak<AppWindow>) {
         studio.set_on(false);
         studio.set_peek(false);
         studio.set_image(Image::default());
-        studio.set_frost(Image::default());
+        clear_frost_panels(&studio);
         LAST_FROST.with(|f| *f.borrow_mut() = None);
     });
 }

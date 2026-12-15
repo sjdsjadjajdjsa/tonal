@@ -41,7 +41,12 @@ pub fn import(from: &Path) -> anyhow::Result<Preset> {
         .take(1 << 20)
         .read_to_string(&mut text)?;
     let look: Preset = toml::from_str(&text).context("That theme file is broken")?;
-    if media::is_safe_name(&look.media) {
+    // A shared file brings its own picture. It may not name one elsewhere on this
+    // computer (or a network share), which finish() would otherwise copy in.
+    if !look.media.is_empty() && !media::is_safe_name(&look.media) {
+        bail!("That theme file is broken");
+    }
+    if !look.media.is_empty() {
         let target = media::dir().join(&look.media);
         if !target.exists() {
             let mut entry = zip
@@ -127,6 +132,21 @@ mod tests {
         assert_eq!(fixed.dim, 0.85);
         assert_eq!(fixed.scene, Scene::Classic);
         assert!(parse("media = \"../../etc/passwd\"").is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_shared_theme_cannot_pull_in_a_file_from_elsewhere() {
+        let dir = std::env::temp_dir().join(format!("tonal-theme-out-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sneaky.tonaltheme");
+        let mut zip = zip::ZipWriter::new(File::create(&file).unwrap());
+        zip.start_file(THEME, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(b"media = \"/Users/someone/Pictures/private.png\"\n")
+            .unwrap();
+        zip.finish().unwrap();
+        assert!(import(&file).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 

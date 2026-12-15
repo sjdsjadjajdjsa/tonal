@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 use std::ffi::{CStr, c_void};
 use std::ptr::NonNull;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -42,6 +42,9 @@ struct Ring {
 
 pub(super) struct Capture {
     active: Arc<AtomicBool>,
+    /// Bumped on every start, so a thread still asleep from an earlier start
+    /// exits instead of running beside the new one.
+    generation: Arc<AtomicU64>,
     ring: Arc<Mutex<Ring>>,
 }
 
@@ -49,6 +52,7 @@ impl Capture {
     pub(super) fn new() -> Self {
         Self {
             active: Arc::new(AtomicBool::new(false)),
+            generation: Arc::new(AtomicU64::new(0)),
             ring: Arc::new(Mutex::new(Ring::default())),
         }
     }
@@ -57,13 +61,15 @@ impl Capture {
         if self.active.swap(on, Ordering::SeqCst) == on || !on {
             return;
         }
+        let mine = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let generation = self.generation.clone();
         let active = self.active.clone();
         let ring = self.ring.clone();
         let spawned = std::thread::Builder::new()
             .name("visualizer-capture".into())
             .spawn(move || {
                 let mut current: Option<(Vec<AudioObjectID>, String, Tap)> = None;
-                while active.load(Ordering::SeqCst) {
+                while active.load(Ordering::SeqCst) && generation.load(Ordering::SeqCst) == mine {
                     let processes = own_processes();
                     let output = default_output_uid();
                     let stale = match (&current, &output) {
@@ -85,7 +91,9 @@ impl Capture {
                     std::thread::sleep(Duration::from_millis(500));
                 }
                 drop(current);
-                *ring.lock() = Ring::default();
+                if generation.load(Ordering::SeqCst) == mine {
+                    *ring.lock() = Ring::default();
+                }
             });
         if spawned.is_err() {
             self.active.store(false, Ordering::SeqCst);

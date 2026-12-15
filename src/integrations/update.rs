@@ -6,6 +6,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use std::{path::PathBuf, process::Command, time::Duration};
 
+const DOWNLOADS: &str = "https://github.com/sjdsjadjajdjsa/tonal/releases/download/";
 const LATEST: &str = "https://api.github.com/repos/sjdsjadjajdjsa/tonal/releases/latest";
 const TAGGED: &str = "https://api.github.com/repos/sjdsjadjajdjsa/tonal/releases/tags/v";
 pub const PAGE: &str = "https://github.com/sjdsjadjajdjsa/tonal/releases/latest";
@@ -91,13 +92,17 @@ fn running() -> String {
 }
 
 /// The download this install can put in place of itself.
+/// Releases are built for Apple Silicon Macs and x86_64 Windows and Linux only, so a
+/// build for anything else never replaces itself with one it can't run.
 fn asset() -> Option<&'static str> {
-    if cfg!(target_os = "macos") {
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         bundle().map(|_| "tonal-macos-arm64.dmg")
-    } else if cfg!(windows) {
+    } else if cfg!(all(windows, target_arch = "x86_64")) {
         installed_by_setup().then_some("tonal-setup-x86_64.exe")
-    } else {
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         appimage().map(|_| "tonal-x86_64.AppImage")
+    } else {
+        None
     }
 }
 
@@ -207,23 +212,70 @@ fn unlink(line: &str) -> String {
 }
 
 /// Downloads `url` and puts it in place of this install. Once it returns, quit Tonal:
-/// the new version starts as soon as this one has closed.
+/// the new version starts as soon as this one has closed. Only a file from one of
+/// Tonal's own releases is used, and only when it matches that release's SHA256SUMS.
 pub async fn install(url: &str) -> Result<()> {
-    let bytes = super::client()
-        .get(url)
-        .timeout(Duration::from_secs(600))
-        .send()
-        .await?
-        .error_for_status()?
-        .bytes()
-        .await?;
-    let dir = crate::model::paths::cache_dir().join("update");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir)?;
-    let name = url.rsplit('/').next().unwrap_or("update");
-    let file = dir.join(name);
-    std::fs::write(&file, &bytes)?;
-    tokio::task::spawn_blocking(move || replace(&file, &dir)).await?
+    use anyhow::{Context, bail};
+    use sha2::{Digest, Sha256};
+    let Some((release, name)) = url
+        .strip_prefix(DOWNLOADS)
+        .and_then(|rest| rest.split_once('/'))
+        .filter(|(tag, name)| is_plain(tag) && is_plain(name))
+    else {
+        bail!("That download isn't from a Tonal release");
+    };
+    let get = |url: String| async move {
+        super::client()
+            .get(url)
+            .timeout(Duration::from_secs(600))
+            .send()
+            .await?
+            .error_for_status()?
+            .bytes()
+            .await
+    };
+    let sums = get(format!("{DOWNLOADS}{release}/SHA256SUMS"))
+        .await
+        .context("Couldn't get the release's checksums")?;
+    let expected = expected_sum(&String::from_utf8_lossy(&sums), name)
+        .context("The release has no checksum for this download")?;
+    let bytes = get(url.to_owned()).await?;
+    let actual: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    if actual != expected {
+        bail!("The download is damaged (its checksum doesn't match)");
+    }
+    let name = name.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let dir = crate::model::paths::cache_dir().join("update");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join(name);
+        std::fs::write(&file, &bytes)?;
+        replace(&file, &dir)
+    })
+    .await?
+}
+
+/// A tag or file name with nothing that could leave its folder or confuse a shell.
+fn is_plain(part: &str) -> bool {
+    !part.is_empty()
+        && !part.starts_with('.')
+        && part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// The SHA-256 that `sha256sum` output lists for `name`, in lowercase hex.
+fn expected_sum(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (hash, file) = line.split_once(char::is_whitespace)?;
+        let file = file.trim_start().trim_start_matches('*');
+        (file == name && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+            .then(|| hash.to_ascii_lowercase())
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -385,5 +437,22 @@ mod tests {
                 .browser_download_url
                 .ends_with("/download/v1.2.0/tonal-macos-arm64.dmg")
         );
+    }
+
+    #[test]
+    fn updates_only_come_from_a_listed_checksum() {
+        let hash = "a".repeat(64);
+        let sums = format!(
+            "{hash}  tonal-x86_64.AppImage\n{}  tonal-macos-arm64.dmg\n",
+            "b".repeat(64)
+        );
+        assert_eq!(expected_sum(&sums, "tonal-x86_64.AppImage"), Some(hash));
+        assert_eq!(expected_sum(&sums, "tonal-setup-x86_64.exe"), None);
+        assert_eq!(
+            expected_sum("short  tonal-macos-arm64.dmg", "tonal-macos-arm64.dmg"),
+            None
+        );
+        assert!(is_plain("v1.2.0") && is_plain("tonal-setup-x86_64.exe"));
+        assert!(!is_plain("..") && !is_plain("a&b.exe") && !is_plain("%TEMP%") && !is_plain(""));
     }
 }

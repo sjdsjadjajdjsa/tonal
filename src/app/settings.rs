@@ -340,7 +340,7 @@ impl Controller {
             _ => return self.update_check(false),
         };
         let Some(url) = url else {
-            let _ = open::that(update::PAGE);
+            let _ = open::that_detached(update::PAGE);
             return;
         };
         update::set_state(State::Installing);

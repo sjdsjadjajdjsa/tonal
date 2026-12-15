@@ -200,6 +200,19 @@ impl Scrobbler {
         self.settings = settings.clone();
     }
 
+    fn lastfm_ready(&self) -> bool {
+        let s = &self.settings;
+        s.lastfm_session
+            .as_deref()
+            .is_some_and(|session| !session.trim().is_empty())
+            && !s.lastfm_api_key.trim().is_empty()
+            && !s.lastfm_api_secret.trim().is_empty()
+    }
+
+    fn listenbrainz_ready(&self) -> bool {
+        !self.settings.listenbrainz_token.trim().is_empty()
+    }
+
     async fn lastfm(&self, track: &Track, started: Option<i64>) -> anyhow::Result<()> {
         let settings = &self.settings;
         let Some(session) = settings
@@ -304,7 +317,13 @@ impl Scrobbler {
                 log::warn!("Could not queue scrobble for retry: {e:#}");
             }
         }
-        self.flush(lastfm.is_ok(), listenbrainz.is_ok()).await;
+        // A service that isn't set up "succeeds" without sending anything, so it
+        // must not flush: that would mark its queued scrobbles sent and drop them.
+        self.flush(
+            lastfm.is_ok() && self.lastfm_ready(),
+            listenbrainz.is_ok() && self.listenbrainz_ready(),
+        )
+        .await;
         lastfm.context("Scrobble queued for retry")?;
         listenbrainz.context("Scrobble queued for retry")
     }

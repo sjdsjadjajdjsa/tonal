@@ -17,11 +17,21 @@ export struct PaletteRow {
     e: color,
 }
 
+export struct FrostPanel {
+    image: image,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+}
+
 /// The live background and the theme studio's editing state, shared with Rust.
 export global ThemeStudio {
     in property <bool> on;
     in property <image> image;
-    in property <image> frost;
+    in property <FrostPanel> frost-sidebar;
+    in property <FrostPanel> frost-bar;
+    in property <FrostPanel> frost-side;
     in property <bool> listening;
     in-out property <bool> peek;
     in property <[string]> scenes;
