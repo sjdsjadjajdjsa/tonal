@@ -366,6 +366,9 @@ struct Engine {
     /// When the current load counts as hung: mpv's yt-dlp hook has no timeout,
     /// so a stuck extraction would otherwise never fail over.
     load_deadline: Option<Instant>,
+    /// Queue key of the next song when its crossfade load failed, so the fade
+    /// isn't retried on every position update until the current song ends.
+    fade_failed: Option<u64>,
 }
 
 /// How long a song may take to load before it is treated as a failed load.
@@ -410,6 +413,7 @@ impl Engine {
             rg_tagged: false,
             held: None,
             load_deadline: None,
+            fade_failed: None,
         }
     }
 
@@ -574,6 +578,7 @@ impl Engine {
         }
     }
     fn announce(&mut self) {
+        self.fade_failed = None;
         self.pos = 0.0;
         self.played = 0.0;
         self.last_playhead = None;
@@ -805,8 +810,9 @@ impl Engine {
                 if self.release(key)
                     && let Some(index) = self.queue.index_of(key)
                 {
+                    // Keep the pause state: a restored (paused) session or a song
+                    // paused while it was being recovered must not start on its own.
                     self.queue.set(index, track);
-                    self.paused = false;
                     self.start_current().await?;
                 } else if self.queue.key() != Some(key)
                     && let Some(index) = self.queue.index_of(key)
@@ -818,7 +824,6 @@ impl Engine {
             }
             Cmd::SkipFailed(key) => {
                 if self.release(key) {
-                    self.paused = false;
                     if self.failures >= self.queue.len().min(5) {
                         self.stop_playback().await?;
                     } else {
@@ -1097,6 +1102,7 @@ impl Engine {
                             "crossfade load failed: {}",
                             value["file_error"]
                         )));
+                        self.fade_failed = self.fade.as_ref().map(|fade| fade.next);
                         self.cancel_fade().await?;
                     }
 
@@ -1406,6 +1412,9 @@ impl Engine {
         let url = crate::sources::mpv_url(&track.play_url);
         let track_duration = track.duration_secs.unwrap_or(0.0);
         let next = self.queue.key_at(index).expect("queue index");
+        if self.fade_failed == Some(next) {
+            return Ok(());
+        }
         if self.standby.is_none() {
             self.standby = Some(Mpv::spawn(self.ipc_tx.clone(), &self.launch(0.0)).await?);
         }
@@ -1468,6 +1477,11 @@ impl Engine {
         std::mem::swap(&mut self.active, &mut self.standby);
         self.queue.current = self.queue.index_of(fade.next);
         self.announce();
+        if !fade.ready {
+            // The song ended before the next one finished loading: the load now
+            // belongs to the active player, so it gets the same hang watchdog.
+            self.load_deadline = Some(Instant::now() + LOAD_TIMEOUT);
+        }
         self.pos = fade.position;
         self.duration = fade.track_duration;
         self.active_send(json!(["set_property", "volume", self.volume()]))

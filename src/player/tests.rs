@@ -245,6 +245,30 @@ async fn real_mpv_replace_after_user_skip_repairs_slot() {
 }
 
 #[tokio::test]
+async fn real_mpv_replace_keeps_a_paused_song_paused() {
+    let tone = Tone::new();
+    let (mut engine, mut rx) = tone_engine(&tone).await;
+    let failed = fail_current_youtube(&mut engine, &mut rx).await;
+    // Paused while the lookup runs (or restored paused at launch).
+    engine.command(Cmd::Pause(true)).await.unwrap();
+    let path = tone.0.to_str().unwrap();
+    engine
+        .command(Cmd::Replace(failed, track("fallback", path)))
+        .await
+        .unwrap();
+    assert_eq!(engine.queue.track().unwrap().title, "fallback");
+    assert!(engine.paused, "a found copy must not start a paused song");
+    let pause = engine
+        .active
+        .as_mut()
+        .unwrap()
+        .request(json!(["get_property", "pause"]))
+        .await
+        .unwrap();
+    assert_eq!(pause, json!(true));
+}
+
+#[tokio::test]
 async fn real_mpv_replace_follows_moved_failed_entry() {
     let tone = Tone::new();
     let (mut engine, mut rx) = tone_engine(&tone).await;

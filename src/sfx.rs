@@ -201,7 +201,12 @@ fn run(rx: Receiver<Vec<Voice>>) {
     let voices: Voices = Arc::default();
     while let Ok(new) = rx.recv() {
         voices.lock().extend(new);
-        let stream = open(voices.clone());
+        let Some(stream) = open(voices.clone()) else {
+            // No output to play on (none plugged in, or one held exclusively):
+            // drop these sounds and try again with the next one.
+            voices.lock().clear();
+            continue;
+        };
         loop {
             match rx.recv_timeout(IDLE) {
                 Ok(new) => voices.lock().extend(new),
