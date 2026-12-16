@@ -19,6 +19,8 @@ pub async fn download(
         let _ = progress.send(1.0);
         return Ok(PathBuf::from(&track.play_url));
     }
+    // yt-dlp reads a relative temp folder from inside the home folder, so both are made whole.
+    let dir = &std::path::absolute(dir)?;
     tokio::fs::create_dir_all(dir).await?;
     remove_stale_temps(dir).await;
     let _ = progress.send(0.0);
@@ -32,6 +34,10 @@ pub async fn download(
         result => result,
     }
 }
+
+/// Marks the line where yt-dlp names the finished file, so the path is found however the
+/// download folder was written (relative, through a symlink, other slashes).
+const FILE_LINE: &str = "tonal-file:";
 
 fn temp_name(pid: u32, n: u64) -> String {
     format!(".tonal-{pid}-{n}.part")
@@ -77,7 +83,9 @@ fn download_command(url: &str, dir: &Path, temp: &Path, artwork: bool) -> Comman
         .arg("-P")
         .arg(partial)
         .args(["-o", "%(artist,uploader)s - %(title)s.%(ext)s"])
-        .args(["--print", "after_move:filepath", "--", url])
+        .arg("--print")
+        .arg(format!("after_move:{FILE_LINE}%(filepath)s"))
+        .args(["--", url])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -120,8 +128,8 @@ async fn download_attempt(
             {
                 let _ = progress.send((percent / 100.0).clamp(0.0, 1.0));
             }
-            if line.starts_with(dir.to_string_lossy().as_ref()) {
-                final_path = Some(PathBuf::from(line));
+            if let Some(path) = line.strip_prefix(FILE_LINE) {
+                final_path = Some(PathBuf::from(path));
             }
         }
         let status = child.wait().await?;
@@ -179,6 +187,7 @@ mod tests {
         };
         assert_eq!(after("-P"), ["home:downloads", "temp:downloads/.part"]);
         assert_eq!(after("-o"), ["%(artist,uploader)s - %(title)s.%(ext)s"]);
+        assert_eq!(after("--print"), ["after_move:tonal-file:%(filepath)s"]);
     }
 
     #[test]
