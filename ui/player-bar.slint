@@ -128,13 +128,14 @@ export component PlayerBar inherits Rectangle {
     in property <bool> waves;
     in property <string> wave-back;
     in property <string> wave-front;
-    in property <string> wave-back-line;
     in property <string> wave-haze;
     in property <string> wave-glow;
     in property <string> wave-line;
     in property <bool> wave-resting: true;
     in property <color> wave-accent: Theme.text;
     out property <length> wave-height: root.mini ? root.height * 0.5 : 64px;
+    /// The waves keep clear of a floating bar's round ends, so they are drawn this wide.
+    out property <length> wave-width: root.width - (root.floating && !root.mini ? 44px : 0px);
     in property <[string]> artists;
     in property <bool> has-album;
     /// Format of what plays, like "FLAC 24/96". Empty hides the tag.
@@ -219,13 +220,12 @@ export component PlayerBar inherits Rectangle {
 
     // Kept clear of the pill's rounded ends: the renderer clips to square boxes.
     if root.waves: Waves {
-        x: root.floating && !root.mini ? 22px : 0px;
-        width: root.width - self.x * 2;
+        x: (root.width - root.wave-width) / 2;
+        width: root.wave-width;
         y: root.height - self.height;
         height: root.wave-height;
         back: root.wave-back;
         front: root.wave-front;
-        back-line: root.wave-back-line;
         haze: root.wave-haze;
         glow: root.wave-glow;
         line: root.wave-line;
@@ -369,7 +369,7 @@ export component PlayerBar inherits Rectangle {
             }
             VerticalLayout {
                 alignment: center;
-                Scrubber { width: 84px; live: true; stretchy: true; show-value: true; enabled: !root.fixed-volume; value: root.fixed-volume ? 100 : root.volume; maximum: 100; changed(v) => { root.volume-change(v); } }
+                Scrubber { width: 84px; live: true; grows: true; show-value: true; enabled: !root.fixed-volume; value: root.fixed-volume ? 100 : root.volume; maximum: 100; changed(v) => { root.volume-change(v); } }
             }
             Rectangle { width: 6px; }
             VerticalLayout { alignment: center; IconButton { icon: Icons.mini; icon-size: 17px; clicked => { root.command("mini"); } } }

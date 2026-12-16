@@ -225,6 +225,15 @@ pub(super) fn debug_hooks(app: &Controller, window: &AppWindow) {
             });
         }
     }
+    // Made-up music for the waves (see `visualizer::debug_music`), with nothing playing.
+    if std::env::var_os("TONAL_DEBUG_WAVES").is_some() {
+        let weak = window.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(800), move || {
+            if let Some(w) = weak.upgrade() {
+                super::waves::set_playing(&w, true);
+            }
+        });
+    }
     if let Ok(file) = std::env::var("TONAL_DEBUG_DEMO") {
         demo_library(app.clone(), file);
     }
