@@ -4,9 +4,13 @@ use serde_json::Value;
 use std::process::Stdio;
 use std::time::Duration;
 
+/// yt-dlp checks every search result's cover with its own request, about 0.2 s each, so a
+/// search is kept to this many songs and given time to finish.
+const SEARCH_RESULTS: usize = 25;
+
 async fn metadata(target: &str, limit: usize) -> Result<Value> {
     let output = tokio::time::timeout(
-        Duration::from_secs(20),
+        Duration::from_secs(60),
         super::ytdlp()
             .args([
                 "-J",
@@ -79,7 +83,8 @@ fn track(entry: &Value) -> Option<Track> {
 }
 
 pub(super) async fn search(query: &str, limit: usize) -> Result<Vec<Track>> {
-    let data = metadata(&format!("scsearch{}:{query}", limit.min(100)), limit).await?;
+    let limit = limit.min(SEARCH_RESULTS);
+    let data = metadata(&format!("scsearch{limit}:{query}"), limit).await?;
     Ok(data["entries"]
         .as_array()
         .into_iter()

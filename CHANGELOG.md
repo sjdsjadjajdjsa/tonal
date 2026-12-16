@@ -2,7 +2,14 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.12.4 - 2026-12-15
+
+### Changed
+- **Calmer motion:** the player's cover glides up into the now playing view and stays square instead of stretching, and bouncy buttons and switches settle with a softer spring.
+- **The volume slider** stops at its ends instead of stretching past them like a rubber band.
+- **Cleaner waves:** they ease down into the floor at both ends instead of stopping in a hard edge, the faint second line behind them is gone, and the wave has a fuller fill.
+- **SoundCloud search** shows the top 25 songs, about twice as fast.
+- With Motion off in Themes, the loading bar at the top holds still.
 
 ### Faster
 - **Glass panels cost much less to draw:** the frosted glass is drawn only behind each panel instead of across the whole window, about 40% less CPU for a live Glass theme at the same clock speed.
@@ -19,6 +26,12 @@ All notable changes to Tonal. Versions follow [Semantic Versioning](https://semv
 - Updates are checked against the release's checksums before they are installed, and builds for other processors (Intel Macs, ARM Linux) no longer offer one they can't run.
 - A shared theme file can only use the picture inside it, never a file elsewhere on your computer.
 - Interface sounds come back after an audio device was missing, and a quick pause and resume on a Mac no longer leaves an extra visualizer running.
+- Pointing at the X on a recent search no longer makes it flicker in and out.
+- A slow SoundCloud search finishes instead of giving up after 20 seconds.
+- In the player bar the waves fill their space exactly instead of being cut off near the right end.
+- On Glass themes, the sidebar's frosted glass no longer shows through the now playing view.
+- Downloads finish when the download folder is a relative path or a link to another folder, and their partial files are cleaned up.
+- A picture or video theme that mpv can't read no longer leaves Tonal waiting on it forever, and its decoder closes with Tonal on Linux and Windows.
 
 ## 0.12.3 - 2026-12-13
 

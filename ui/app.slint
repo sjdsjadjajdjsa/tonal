@@ -62,7 +62,8 @@ export component AppWindow inherits Window {
     /// draw them inside the window, so they're left out.
     in property <bool> native-menu;
     /// Where the floating panels are, for the frosted glass cut to their shapes.
-    out property <length> frost-sidebar-w: root.mini ? 0px : root.slim ? 68px : 232px;
+    // Now playing covers the sidebar, so its frost would show through the view.
+    out property <length> frost-sidebar-w: root.mini || root.now-open ? 0px : root.slim ? 68px : 232px;
     out property <length> frost-bar-x: bar.x;
     out property <length> frost-bar-y: bar.y;
     out property <length> frost-bar-w: bar.width;
@@ -158,12 +159,11 @@ export component AppWindow inherits Window {
     in property <bool> waves;
     in property <string> wave-back;
     in property <string> wave-front;
-    in property <string> wave-back-line;
     in property <string> wave-haze;
     in property <string> wave-glow;
     in property <string> wave-line;
     in property <bool> wave-resting: true;
-    out property <length> wave-width: bar.width;
+    out property <length> wave-width: bar.wave-width;
     out property <length> wave-height: bar.wave-height;
     in-out property <bool> mini;
     in-out property <string> panel;
@@ -273,9 +273,9 @@ export component AppWindow inherits Window {
             fly-land.running = true;
         }
     }
-    // After the slowest of the flight's animations (the height: 50ms late, 580ms long).
+    // Once the flight (480ms) has landed.
     fly-land := Timer {
-        interval: 700ms;
+        interval: 560ms;
         running: false;
         triggered => {
             self.running = false;
@@ -825,22 +825,24 @@ export component AppWindow inherits Window {
                                 border-radius: Theme.radius-m;
                                 background: recent-tap.has-hover ? Theme.surface : transparent;
                                 animate background { duration: 120ms; }
+                                // The X sits inside the row's touch area, so pointing at it keeps
+                                // the row hovered instead of hiding the X and flickering.
                                 recent-tap := TouchArea {
                                     mouse-cursor: pointer;
                                     clicked => {
                                         root.query = q;
                                         root.search(q);
                                     }
-                                }
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 4px;
-                                    spacing: 12px;
-                                    VerticalLayout { alignment: center; Icon { data: Icons.search; width: 15px; height: 15px; tint: Theme.muted; } }
-                                    Label { text: q; font-size: 13.5px; vertical-alignment: center; horizontal-stretch: 1; }
-                                    if recent-tap.has-hover: VerticalLayout {
-                                        alignment: center;
-                                        IconButton { icon: Icons.close; size: 26px; icon-size: 14px; clicked => { root.forget-search(i); } }
+                                    HorizontalLayout {
+                                        padding-left: 10px;
+                                        padding-right: 4px;
+                                        spacing: 12px;
+                                        VerticalLayout { alignment: center; Icon { data: Icons.search; width: 15px; height: 15px; tint: Theme.muted; } }
+                                        Label { text: q; font-size: 13.5px; vertical-alignment: center; horizontal-stretch: 1; }
+                                        if recent-tap.has-hover: VerticalLayout {
+                                            alignment: center;
+                                            IconButton { icon: Icons.close; size: 26px; icon-size: 14px; clicked => { root.forget-search(i); } }
+                                        }
                                     }
                                 }
                             }
@@ -1199,7 +1201,6 @@ export component AppWindow inherits Window {
                 wave-accent: root.wave-accent;
                 wave-back: root.wave-back;
                 wave-front: root.wave-front;
-                wave-back-line: root.wave-back-line;
                 wave-haze: root.wave-haze;
                 wave-glow: root.wave-glow;
                 wave-line: root.wave-line;
@@ -1254,7 +1255,6 @@ export component AppWindow inherits Window {
             waves: root.waves;
             wave-back: root.wave-back;
             wave-front: root.wave-front;
-            wave-back-line: root.wave-back-line;
             wave-haze: root.wave-haze;
             wave-glow: root.wave-glow;
             wave-line: root.wave-line;
@@ -1273,19 +1273,15 @@ export component AppWindow inherits Window {
         }
     }
 
-    // The flying cover: it starts on the player's cover and stretches like liquid on
-    // its way up, the width springing ahead of the height, before the view's own
-    // cover takes its place.
+    // The flying cover: it starts on the player's cover and glides up into the big one,
+    // staying square all the way, before the view's own cover takes its place.
     if root.fly != 0 && root.now-open && !root.mini: Image {
         private property <bool> going: root.fly == 2;
         x: self.going ? root.now-art-x : bar.absolute-position.x + 20px;
         y: self.going ? root.now-art-y : bar.absolute-position.y + (bar.height - 56px) / 2;
         width: self.going ? root.now-art-size : 56px;
         height: self.going ? root.now-art-size : 56px;
-        animate x { duration: self.going ? 480ms : 0ms; easing: Ease.arrive; }
-        animate y { duration: self.going ? 560ms : 0ms; easing: Ease.arrive; }
-        animate width { duration: self.going ? 520ms : 0ms; easing: Ease.spring; }
-        animate height { duration: self.going ? 580ms : 0ms; delay: self.going ? 50ms : 0ms; easing: Ease.spring; }
+        animate x, y, width, height { duration: self.going ? 480ms : 0ms; easing: Ease.arrive; }
         source: root.now-panel-art.width > 0 ? root.now-panel-art : root.now-art;
         image-fit: fill;
     }
@@ -1298,7 +1294,8 @@ export component AppWindow inherits Window {
         clip: true;
         Rectangle {
             width: parent.width * 0.3;
-            x: parent.width * (mod(animation-tick() / 1ms, 1400) / 1400 * 1.3 - 0.3);
+            // With motion off it holds still in the middle instead of sweeping across.
+            x: Motion.on ? parent.width * (mod(animation-tick() / 1ms, 1400) / 1400 * 1.3 - 0.3) : parent.width * 0.35;
             background: @linear-gradient(90deg, #ffffff00 0%, Theme.text.with-alpha(0.7) 50%, #ffffff00 100%);
         }
     }

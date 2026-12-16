@@ -55,8 +55,31 @@ fn decoder() -> Command {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
+    #[cfg(target_os = "linux")]
+    unsafe {
+        use std::os::unix::process::CommandExt;
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
     command
 }
+
+/// Starts a decoder that ends with Tonal. On macOS the pipe does this: once Tonal is gone,
+/// mpv's next write fails and it quits.
+fn spawn(mut command: Command) -> std::io::Result<Child> {
+    let child = command.spawn()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        crate::job::adopt(Some(child.as_raw_handle()));
+    }
+    Ok(child)
+}
+
+/// How long a still may take before a broken file is given up on.
+const FIRST_FRAME: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Frames of `w` by `h`, cropped to fill like a wallpaper, `fps` a second for moving files.
 fn frames(file: &Path, w: u32, h: u32, fps: Option<u32>, start: f64) -> Command {
@@ -76,12 +99,17 @@ fn frames(file: &Path, w: u32, h: u32, fps: Option<u32>, start: f64) -> Command 
 
 fn first_frame(file: &Path, w: u32, h: u32) -> Option<Vec<u8>> {
     let fps = (!is_still(&file.to_string_lossy())).then_some(30);
-    let mut child = frames(file, w, h, fps, 0.0).spawn().ok()?;
-    let mut px = vec![0u8; (w * h * 3) as usize];
-    let read = child.stdout.take()?.read_exact(&mut px);
+    let mut child = spawn(frames(file, w, h, fps, 0.0)).ok()?;
+    let mut out = child.stdout.take()?;
+    let (send, got) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let mut px = vec![0u8; (w * h * 3) as usize];
+        let _ = send.send(out.read_exact(&mut px).ok().map(|_| px));
+    });
+    let px = got.recv_timeout(FIRST_FRAME).ok().flatten();
     let _ = child.kill();
     let _ = child.wait();
-    read.ok().map(|_| px)
+    px
 }
 
 fn poster_path(name: &str) -> PathBuf {
@@ -208,10 +236,15 @@ pub struct Stream {
 impl Stream {
     pub fn open(name: &str, size: (u32, u32), fps: u32, start: f64) -> Option<Self> {
         let still = is_still(name);
-        let mut child = frames(&path(name)?, size.0, size.1, (!still).then_some(fps), start)
-            .spawn()
-            .map_err(|e| log::warn!("Starting the background decoder: {e}"))
-            .ok()?;
+        let mut child = spawn(frames(
+            &path(name)?,
+            size.0,
+            size.1,
+            (!still).then_some(fps),
+            start,
+        ))
+        .map_err(|e| log::warn!("Starting the background decoder: {e}"))
+        .ok()?;
         let out = child.stdout.take()?;
         Some(Self {
             child,

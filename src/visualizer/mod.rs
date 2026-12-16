@@ -56,7 +56,6 @@ fn publish(levels: &[f32; BANDS], energy: f32) {
 pub struct WaveFrame {
     pub back: String,
     pub front: String,
-    pub back_line: String,
     pub haze: String,
     pub glow: String,
     pub line: String,
@@ -147,7 +146,13 @@ impl Visualizer {
         let dt = dt.clamp(0.001, 0.1);
         self.time += dt;
         let mut target = [0.0f32; BANDS];
-        if self.playing && self.capture.mix_into(&mut self.samples) {
+        #[cfg(feature = "debug-hooks")]
+        let heard = self.playing
+            && (debug_music(&mut self.samples, self.time)
+                || self.capture.mix_into(&mut self.samples));
+        #[cfg(not(feature = "debug-hooks"))]
+        let heard = self.playing && self.capture.mix_into(&mut self.samples);
+        if heard {
             for (i, c) in self.spectrum.iter_mut().enumerate() {
                 *c = Complex32::new(self.samples[i] * self.window[i], 0.0);
             }
@@ -218,7 +223,6 @@ impl Visualizer {
         WaveFrame {
             back: area(&back, self.height + 1.0),
             front: area(&front, self.height + 1.0),
-            back_line: ribbon(&back, 0.6, 0.6),
             haze: ribbon(&front, 5.0, 3.0),
             glow: ribbon(&front, 2.2, 1.6),
             line: ribbon(&front, 0.7, 0.7),
@@ -245,9 +249,13 @@ impl Visualizer {
                     * (phase + x * 7.0 * ripple).sin()
                     * (0.6 + 0.4 * (phase * 0.37 + x * 3.1).cos());
             let flow = 0.5 + 0.5 * (x * TAU * 1.4 - self.time * 0.9 * ripple).sin();
+            // Both ends ease down into the floor, so the wave fades away at the sides
+            // instead of stopping in a hard edge.
+            let ends = smoothstep(x / TAPER) * smoothstep((1.0 - x) / TAPER);
             let value = (level * swell * (0.78 + 0.22 * flow)
                 + self.presence * (0.04 + 0.06 * flow))
-                * scale;
+                * scale
+                * ends;
             *point = (
                 -over + x * span,
                 self.height - value.clamp(0.0, 1.0) * range,
@@ -258,6 +266,45 @@ impl Visualizer {
 }
 
 type Points = [(f32, f32); POINTS];
+
+/// How much of the width, at each end, the wave takes to settle into the floor.
+const TAPER: f32 = 0.14;
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Test builds only: with TONAL_DEBUG_WAVES set, a made-up song (kick, bass, chords and
+/// hi-hats) stands in for what plays, so the waves can be seen without any sound.
+#[cfg(feature = "debug-hooks")]
+fn debug_music(out: &mut [f32], time: f32) -> bool {
+    use std::f32::consts::TAU;
+    if std::env::var_os("TONAL_DEBUG_WAVES").is_none() {
+        return false;
+    }
+    let mut noise = 0x9e37_79b9u32 ^ (time * 1000.0) as u32;
+    let n = out.len();
+    for (i, o) in out.iter_mut().enumerate() {
+        let t = time - (n - i) as f32 / RATE;
+        let beat = t.rem_euclid(0.5);
+        let bar = (t / 2.0).floor() as i32;
+        let root = [55.0, 49.0, 41.2, 46.25][bar.rem_euclid(4) as usize];
+        let kick = (-beat * 18.0).exp() * (TAU * (50.0 + 90.0 * (-beat * 30.0).exp()) * beat).sin();
+        let bass = 0.35 * (TAU * root * t).sin();
+        let chord: f32 = [4.0, 5.04, 6.0, 8.0]
+            .iter()
+            .map(|k| 0.08 * (TAU * root * k * t).sin())
+            .sum();
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        let hat =
+            (-(t.rem_euclid(0.25)) * 60.0).exp() * 0.25 * (noise as f32 / u32::MAX as f32 - 0.5);
+        *o = 0.5 * (kick + bass + chord + hat);
+    }
+    true
+}
 
 /// Smooth curve through every point (Catmull-Rom as cubic Béziers), continuing from the
 /// current position, which must already be at points[0].
