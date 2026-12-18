@@ -326,7 +326,10 @@ struct Fade {
     duration: f64,
     elapsed: f64,
     last_tick: Instant,
+    /// The next song is open in the standby mpv, paused until the fade begins.
     ready: bool,
+    /// The fade has begun: the next song plays and the volumes move.
+    started: bool,
     position: f64,
     track_duration: f64,
 }
@@ -386,6 +389,11 @@ struct Engine {
     loaded: bool,
 }
 
+/// How long before a crossfade the next song starts loading (paused, silent), so
+/// that its yt-dlp has run and it is open when the fade begins. Loads measured
+/// on macOS: YouTube about 1.2 to 1.9 s without a prefetch, SoundCloud 2.1 to
+/// 3.2 s; this leaves room for a slow network or yt-dlp's first run.
+const FADE_LEAD: Duration = Duration::from_secs(10);
 /// How long a song may take to load before it is treated as a failed load.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long a song whose prefetch failed (offline, no template yet) waits for another.
@@ -440,27 +448,7 @@ impl Engine {
     }
 
     async fn run(mut self, mut commands: UnboundedReceiver<Cmd>) {
-        loop {
-            let ticking = self.fade.as_ref().is_some_and(|fade| fade.ready) && !self.paused;
-            let deadline = self.fade.as_ref().map_or_else(Instant::now, |fade| {
-                fade.last_tick + Duration::from_millis(100)
-            });
-            let load_deadline = self.load_deadline;
-            let result = tokio::select! {
-                command = commands.recv() => match command {
-                    Some(Cmd::Shutdown) | None => break,
-                    Some(command) => self.command(command).await,
-                },
-                Some(message) = self.ipc_rx.recv() => self.message(message).await,
-                _ = tokio::time::sleep_until(deadline), if ticking => self.tick_fade().await,
-                _ = tokio::time::sleep_until(load_deadline.unwrap_or_else(Instant::now)),
-                    if load_deadline.is_some() => self.load_timed_out().await,
-            };
-            if let Err(error) = self.handle_result(result).await {
-                self.emit(PlayerEvent::Error(format!("{error:#}")));
-                let _ = self.stop_playback().await;
-            }
-        }
+        while self.step(&mut commands).await {}
         self.stop_prefetch();
         if let Some(mpv) = &mut self.active {
             mpv.shutdown().await;
@@ -468,6 +456,31 @@ impl Engine {
         if let Some(mpv) = &mut self.standby {
             mpv.shutdown().await;
         }
+    }
+
+    /// One turn of the engine: a command, an mpv message, a fade tick or a load
+    /// timeout. False once it is shut down.
+    async fn step(&mut self, commands: &mut UnboundedReceiver<Cmd>) -> bool {
+        let ticking = self.fade.as_ref().is_some_and(|fade| fade.started) && !self.paused;
+        let deadline = self.fade.as_ref().map_or_else(Instant::now, |fade| {
+            fade.last_tick + Duration::from_millis(100)
+        });
+        let load_deadline = self.load_deadline;
+        let result = tokio::select! {
+            command = commands.recv() => match command {
+                Some(Cmd::Shutdown) | None => return false,
+                Some(command) => self.command(command).await,
+            },
+            Some(message) = self.ipc_rx.recv() => self.message(message).await,
+            _ = tokio::time::sleep_until(deadline), if ticking => self.tick_fade().await,
+            _ = tokio::time::sleep_until(load_deadline.unwrap_or_else(Instant::now)),
+                if load_deadline.is_some() => self.load_timed_out().await,
+        };
+        if let Err(error) = self.handle_result(result).await {
+            self.emit(PlayerEvent::Error(format!("{error:#}")));
+            let _ = self.stop_playback().await;
+        }
+        true
     }
 
     // Both reader EOF and command transport errors converge here. Old instance
@@ -836,7 +849,7 @@ impl Engine {
         }
         self.active_send(json!(["set_property", "pause", paused]))
             .await?;
-        if self.fade.is_some()
+        if self.fade.as_ref().is_some_and(|fade| fade.started)
             && let Some(mpv) = &mut self.standby
         {
             mpv.send(json!(["set_property", "pause", paused])).await?;
@@ -1176,7 +1189,10 @@ impl Engine {
                     Some("file-loaded") => {
                         if let Some(fade) = &mut self.fade {
                             fade.ready = true;
-                            fade.last_tick = Instant::now();
+                        }
+                        // Loaded late, inside the fade: begin with what is left.
+                        if !self.paused && self.duration - self.pos <= self.config.crossfade_secs {
+                            self.begin_fade().await?;
                         }
                     }
                     Some("property-change") => {
@@ -1319,7 +1335,7 @@ impl Engine {
                 }
                 Some("volume") => {
                     // Bit-perfect pins mpv at 100; the user's level waits for its return.
-                    if self.fade.is_none()
+                    if !self.fade.as_ref().is_some_and(|fade| fade.started)
                         && !self.config.bit_perfect
                         && let Some(volume) = value["data"].as_f64()
                         && (volume - self.config.volume).abs() > 0.01
@@ -1496,15 +1512,22 @@ impl Engine {
         Ok(())
     }
 
+    /// Crossfade. From `FADE_LEAD` before the fade, the next song loads in the
+    /// standby mpv, paused and silent, so its yt-dlp has run by the time the fade
+    /// begins `crossfade_secs` before the end. A load still running then begins
+    /// the fade once it is done, over what is left of the song.
     async fn maybe_fade(&mut self) -> Result<()> {
         let remaining = self.duration - self.pos;
-        if !self.crossfading()
-            || self.fade.is_some()
-            || self.paused
-            || self.duration <= 0.0
-            || remaining <= 0.0
-            || remaining > self.config.crossfade_secs
-        {
+        if !self.crossfading() || self.paused || self.duration <= 0.0 || remaining <= 0.0 {
+            return Ok(());
+        }
+        if let Some(fade) = &self.fade {
+            if fade.ready && !fade.started && remaining <= self.config.crossfade_secs {
+                self.begin_fade().await?;
+            }
+            return Ok(());
+        }
+        if remaining > self.config.crossfade_secs + FADE_LEAD.as_secs_f64() {
             return Ok(());
         }
         let Some(index) = self.queue.next(self.config.repeat, true) else {
@@ -1524,24 +1547,45 @@ impl Engine {
         }
         let mpv = self.standby.as_mut().expect("standby mpv");
         mpv.send(json!(["set_property", "volume", 0])).await?;
+        mpv.send(json!(["set_property", "pause", true])).await?;
         mpv.load(&url, None).await?;
-        mpv.send(json!(["set_property", "pause", false])).await?;
         self.fade = Some(Fade {
             next,
-            duration: remaining,
+            duration: self.config.crossfade_secs,
             elapsed: 0.0,
             last_tick: Instant::now(),
             ready: false,
+            started: false,
             position: 0.0,
             track_duration,
         });
+        Ok(())
+    }
+    /// Starts the loaded next song and fades over the rest of the current one:
+    /// `crossfade_secs` when it loaded in time.
+    async fn begin_fade(&mut self) -> Result<()> {
+        let remaining = self.duration - self.pos;
+        let Some(fade) = self.fade.as_mut().filter(|fade| !fade.started) else {
+            return Ok(());
+        };
+        fade.started = true;
+        fade.duration = remaining.clamp(0.1, self.config.crossfade_secs.max(0.1));
+        fade.elapsed = 0.0;
+        fade.last_tick = Instant::now();
+        if let Some(mpv) = &mut self.standby {
+            mpv.send(json!(["set_property", "pause", false])).await?;
+        }
         Ok(())
     }
     async fn apply_fade_volumes(&mut self) -> Result<()> {
         let Some(fade) = &self.fade else {
             return Ok(());
         };
-        let fraction = (fade.elapsed / fade.duration).clamp(0.0, 1.0);
+        let fraction = if fade.started {
+            (fade.elapsed / fade.duration).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         self.active_send(json!([
             "set_property",
             "volume",
@@ -1579,6 +1623,11 @@ impl Engine {
         }
         self.active_send(json!(["stop"])).await?;
         std::mem::swap(&mut self.active, &mut self.standby);
+        if !fade.started {
+            // The song ended before the fade began: the next one waits paused.
+            self.active_send(json!(["set_property", "pause", self.paused]))
+                .await?;
+        }
         self.queue.current = self.queue.index_of(fade.next);
         self.announce();
         self.loaded = fade.ready;

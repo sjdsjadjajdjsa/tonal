@@ -2254,3 +2254,172 @@ async fn real_mpv_fast_skips_leave_no_yt_dlp_behind() {
         })
         .await;
 }
+
+/// How a crossfade into the second song went.
+#[derive(Debug)]
+struct FadeRun {
+    /// Seconds of the old song left when the new one became audible.
+    left: f64,
+    /// How long both played together.
+    heard: f64,
+    /// How far the fade got (0 to 1) before the old song ended.
+    reached: f64,
+    /// When the fade began, Unix seconds.
+    began: f64,
+}
+
+/// Plays a `secs` long tone into `next` with a `fade` second crossfade, from
+/// `before_end` seconds before its end, running the engine as the app does.
+async fn crossfade_into(next: &str, secs: u32, fade: f64, before_end: f64) -> FadeRun {
+    let tone = Tone::with_secs(secs);
+    let (tx, _rx) = unbounded_channel();
+    let (_commands_tx, mut commands) = unbounded_channel();
+    let mut engine = Engine::new(
+        PlayerConfig {
+            crossfade_secs: fade,
+            ..config()
+        },
+        tx,
+    );
+    let mut tracks = tone.tracks();
+    tracks[0].duration_secs = Some(secs as f64);
+    tracks[1].play_url = next.into();
+    engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+    pump_until(&mut engine, |e| e.pos > 0.1).await;
+    engine
+        .command(Cmd::Seek(secs as f64 - before_end, false))
+        .await
+        .unwrap();
+    let mut began: Option<(f64, Instant, f64)> = None;
+    let mut reached = 0.0;
+    tokio::time::timeout(Duration::from_secs(40), async {
+        loop {
+            assert!(engine.step(&mut commands).await);
+            match &engine.fade {
+                Some(fade) if fade.started => {
+                    if began.is_none() {
+                        let left = engine.duration - engine.pos;
+                        began = Some((left, Instant::now(), crate::ytdl_wait::now()));
+                    }
+                    reached = (fade.elapsed / fade.duration).clamp(0.0, 1.0);
+                }
+                None if engine.queue.current == Some(1) => break,
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("the crossfade finished");
+    let (left, at, began) = began.expect("the fade began");
+    FadeRun {
+        left,
+        heard: at.elapsed().as_secs_f64(),
+        reached,
+        began,
+    }
+}
+
+/// With crossfade on, the next song loads ahead of the fade, so one that takes a
+/// while (yt-dlp) fades in over the whole fade like one that opens at once,
+/// instead of over what was left once it had loaded, then jumping to full volume.
+#[tokio::test]
+async fn real_mpv_crossfade_covers_a_slow_load() {
+    let tone = Tone::new();
+    let instant = crossfade_into(tone.0.to_str().unwrap(), 12, 3.0, 7.0).await;
+    let ytdl = SlowYtdl::new(1.5, &serve_tone(&tone).await);
+    mpv::TEST_YTDL
+        .scope(ytdl.0.clone(), async {
+            let slow = crossfade_into(SLOW_YOUTUBE, 12, 3.0, 7.0).await;
+            let asked = ytdl.runs().first().map(|run| run.0).expect("mpv ran yt-dlp");
+            println!(
+                "RESULT crossfade: next song at once {instant:?}; in 1.5 s {slow:?}, its yt-dlp started {:.2} s before the fade",
+                slow.began - asked
+            );
+            assert!(slow.began - asked >= 1.5, "the fade began before yt-dlp was done");
+            // Both fades began with 3 s left and got as far: the slow song
+            // came in from silence too, not part-way up.
+            for run in [&instant, &slow] {
+                assert!(run.left > 2.7, "the fade began late: {run:?}");
+            }
+            assert!(
+                slow.reached >= instant.reached - 0.1 && slow.heard >= instant.heard - 0.3,
+                "{slow:?} vs {instant:?}"
+            );
+        })
+        .await;
+}
+
+/// The song loaded ahead of a crossfade stays paused and silent until the fade,
+/// even across a pause and resume of the song playing.
+#[tokio::test]
+async fn real_mpv_crossfade_preload_stays_silent_until_the_fade() {
+    let tone = Tone::with_secs(12);
+    let (tx, _rx) = unbounded_channel();
+    let (_commands_tx, mut commands) = unbounded_channel();
+    let mut engine = Engine::new(
+        PlayerConfig {
+            crossfade_secs: 2.0,
+            ..config()
+        },
+        tx,
+    );
+    let mut tracks = tone.tracks();
+    tracks[0].duration_secs = Some(12.0);
+    engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+    pump_until(&mut engine, |e| e.pos > 0.1).await;
+    engine.command(Cmd::Seek(6.0, false)).await.unwrap();
+    pump_until(&mut engine, |e| e.fade.as_ref().is_some_and(|f| f.ready)).await;
+    let standby = async |engine: &mut Engine, name: &str| {
+        let mpv = engine.standby.as_mut().unwrap();
+        mpv.request(json!(["get_property", name])).await.unwrap()
+    };
+    engine.command(Cmd::Pause(true)).await.unwrap();
+    engine.command(Cmd::Pause(false)).await.unwrap();
+    assert!(!engine.fade.as_ref().unwrap().started);
+    assert_eq!(standby(&mut engine, "pause").await, json!(true));
+    assert_eq!(standby(&mut engine, "volume").await, json!(0.0));
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !engine.fade.as_ref().is_some_and(|f| f.started) {
+            assert!(engine.step(&mut commands).await);
+        }
+    })
+    .await
+    .expect("the fade began");
+    assert!(engine.duration - engine.pos <= 2.0);
+    assert_eq!(standby(&mut engine, "pause").await, json!(false));
+}
+
+/// A next song that is still loading when the current one ends takes over and
+/// plays once it opens, rather than staying paused as it was loaded.
+#[tokio::test]
+async fn real_mpv_crossfade_load_past_the_end_still_plays() {
+    let tone = Tone::new();
+    let ytdl = SlowYtdl::new(4.0, &serve_tone(&tone).await);
+    mpv::TEST_YTDL
+        .scope(ytdl.0.clone(), async {
+            let (tx, _rx) = unbounded_channel();
+            let (_commands_tx, mut commands) = unbounded_channel();
+            let mut engine = Engine::new(
+                PlayerConfig {
+                    crossfade_secs: 2.0,
+                    ..config()
+                },
+                tx,
+            );
+            let mut tracks = tone.tracks();
+            tracks[1].play_url = SLOW_YOUTUBE.into();
+            engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+            pump_until(&mut engine, |e| e.pos > 0.1).await;
+            engine.command(Cmd::Seek(6.0, false)).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while !(engine.queue.current == Some(1) && engine.loaded && engine.pos > 0.2) {
+                    assert!(engine.step(&mut commands).await);
+                }
+            })
+            .await
+            .expect("the next song played");
+            assert!(!engine.paused);
+            assert_eq!(property(&mut engine, "pause").await, json!(false));
+        })
+        .await;
+}

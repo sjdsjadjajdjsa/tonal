@@ -6,6 +6,7 @@ All notable changes to Tonal. Versions follow [Semantic Versioning](https://semv
 
 ### Fixed
 - **Skipping quickly through YouTube or SoundCloud songs** no longer leaves the lookups for the songs you skipped running in the background, slowing down the one you stopped on.
+- **With crossfade on,** a YouTube or SoundCloud song now fades in over the whole crossfade instead of coming in late and jumping to full volume: Tonal starts loading it a few seconds early.
 
 ## 0.12.6 - 2026-12-17
 
