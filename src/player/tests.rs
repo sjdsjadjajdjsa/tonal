@@ -1805,6 +1805,7 @@ impl FakeYtdl {
             .collect()
     }
     /// Waits up to `secs` for the first run of `url` and returns its pid.
+    #[cfg(unix)]
     async fn started(&self, url: &str, secs: u64) -> u32 {
         let deadline = Instant::now() + Duration::from_secs(secs);
         loop {
@@ -1859,6 +1860,7 @@ async fn prefetch_done(engine: &mut Engine) {
 }
 
 const NEXT_YOUTUBE: &str = "https://music.youtube.com/watch?v=tonal-next0";
+#[cfg(unix)]
 const THEN_YOUTUBE: &str = "https://music.youtube.com/watch?v=tonal-then0";
 
 #[tokio::test]

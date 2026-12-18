@@ -5,6 +5,9 @@
 
 #[path = "../src/integrations/mod.rs"]
 mod integrations;
+#[cfg(windows)]
+#[path = "../src/job.rs"]
+mod job;
 #[path = "../src/model.rs"]
 mod model;
 #[path = "../src/scenes/mod.rs"]
