@@ -17,7 +17,7 @@ use tokio::{sync::Notify, task::JoinHandle, time::Duration};
 
 /// Lets a burst of queue edits settle before any yt-dlp starts: each edit that
 /// changes the next song stops the prefetch before, so only the last one runs.
-const SETTLE: Duration = Duration::from_millis(800);
+pub(super) const SETTLE: Duration = Duration::from_millis(800);
 
 /// Where answers go and which yt-dlp makes them.
 #[derive(Clone, Debug)]
@@ -27,6 +27,8 @@ pub(super) struct Prefetcher {
     pub ytdl: Option<PathBuf>,
     /// The options Tonal hands mpv's hook; None reads the current ones.
     pub raw: Option<Vec<(String, String)>>,
+    /// How long a prefetch waits for the queue to settle (`SETTLE`).
+    pub settle: Duration,
 }
 
 #[cfg(test)]
@@ -42,6 +44,7 @@ impl Prefetcher {
             dir: ytdl_wait::prefetch_dir(),
             ytdl: None,
             raw: None,
+            settle: SETTLE,
         })
     }
     #[cfg(test)]
@@ -63,7 +66,13 @@ impl Prefetcher {
         let args = claim.args.clone();
         let claim = Arc::new(Mutex::new(Some(claim)));
         let go = Arc::new(Notify::new());
-        let task = tokio::spawn(run(self.ytdl.clone(), args, claim.clone(), go.clone()));
+        let task = tokio::spawn(run(
+            self.ytdl.clone(),
+            args,
+            self.settle,
+            claim.clone(),
+            go.clone(),
+        ));
         Ok(Running {
             url: url.to_owned(),
             task,
@@ -101,11 +110,12 @@ impl Drop for Running {
 async fn run(
     ytdl: Option<PathBuf>,
     args: Vec<String>,
+    settle: Duration,
     claim: Arc<Mutex<Option<Claim>>>,
     go: Arc<Notify>,
 ) -> bool {
     tokio::select! {
-        () = tokio::time::sleep(SETTLE) => {}
+        () = tokio::time::sleep(settle) => {}
         () = go.notified() => {}
     }
     let ytdl = ytdl

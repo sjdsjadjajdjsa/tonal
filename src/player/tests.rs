@@ -1559,6 +1559,19 @@ impl Drop for SlowYtdl {
     }
 }
 
+/// mpv's version as (major, minor), from its `mpv-version` property ("mpv 0.37.0",
+/// "mpv v0.42.0-dirty").
+async fn mpv_version(engine: &mut Engine) -> Option<(u32, u32)> {
+    let version = property(engine, "mpv-version").await;
+    let mut numbers = version
+        .as_str()?
+        .trim_start_matches("mpv ")
+        .trim_start_matches('v')
+        .split(['.', '-', ' '])
+        .map(|part| part.parse::<u32>().ok());
+    Some((numbers.next()??, numbers.next()??))
+}
+
 /// Serves `tone` over HTTP, as the stream links yt-dlp hands out are (mpv
 /// refuses local paths from yt-dlp).
 async fn serve_tone(tone: &Tone) -> String {
@@ -1614,11 +1627,19 @@ async fn real_mpv_skip_and_volume_during_slow_resolve_are_immediate() {
             let command = skip.elapsed();
             pump_until(&mut engine, |e| e.queue.current == Some(1) && e.pos > 0.05).await;
             let audio = skip.elapsed();
+            let version = mpv_version(&mut engine).await;
             println!(
-                "TIMING volume during resolve {volume:?}; skip command {command:?}; skip to audio {audio:?} (resolve takes 6 s)"
+                "TIMING mpv {version:?}: volume during resolve {volume:?}; skip command {command:?}; skip to audio {audio:?} (resolve takes 6 s)"
             );
-            assert!(audio < Duration::from_secs(2), "skip waited for the old resolve");
+            // Tonal's part, on every mpv: nothing waits for the resolve.
+            assert!(volume < Duration::from_millis(100), "{volume:?}");
+            assert!(command < Duration::from_millis(500), "{command:?}");
             assert_eq!(property(&mut engine, "volume").await, json!(20.0));
+            // mpv only abandons a running yt-dlp hook from 0.40 on; older ones
+            // finish the old resolve first.
+            if version.is_none_or(|version| version >= (0, 40)) {
+                assert!(audio < Duration::from_secs(2), "skip waited for the old resolve");
+            }
         })
         .await;
 }
@@ -1700,7 +1721,7 @@ async fn real_mpv_hands_youtube_and_soundcloud_pages_to_yt_dlp_first() {
         .await;
 }
 
-/// A fake yt-dlp for prefetches: logs `pid url` for each run, takes `delay`
+/// A fake yt-dlp for prefetches: logs `pid start url` for each run, takes `delay`
 /// seconds (in short sleeps, so a killed run leaves nothing behind for long),
 /// then answers like `yt-dlp -J`.
 struct FakeYtdl {
@@ -1722,7 +1743,7 @@ impl FakeYtdl {
         std::fs::write(
             &ytdl,
             format!(
-                "#!/bin/sh\nfor url; do :; done\necho \"$$ $url\" >> '{}'\ni=0\nwhile [ $i -lt {steps} ]; do sleep 0.1; i=$((i+1)); done\nprintf '{{\"id\":\"x\",\"url\":\"%s\"}}\\n' \"$url\"\n",
+                "#!/bin/sh\nfor url; do :; done\necho \"$$ {SHELL_NOW} $url\" >> '{}'\ni=0\nwhile [ $i -lt {steps} ]; do sleep 0.1; i=$((i+1)); done\nprintf '{{\"id\":\"x\",\"url\":\"%s\"}}\\n' \"$url\"\n",
                 log.display()
             ),
         )
@@ -1747,6 +1768,7 @@ impl FakeYtdl {
             dir: self.dir(),
             ytdl: Some(self.ytdl.clone()),
             raw: Some(Vec::new()),
+            settle: prefetch::SETTLE,
         }
     }
     fn hook_args(url: &str) -> Vec<std::ffi::OsString> {
@@ -1755,11 +1777,24 @@ impl FakeYtdl {
             .to_vec()
     }
     fn runs(&self) -> Vec<(u32, String)> {
+        self.log()
+            .into_iter()
+            .map(|(pid, _, url)| (pid, url))
+            .collect()
+    }
+    /// Each run as (pid, start in Unix seconds, url).
+    fn log(&self) -> Vec<(u32, f64, String)> {
         std::fs::read_to_string(&self.log)
             .unwrap_or_default()
             .lines()
-            .filter_map(|line| line.split_once(' '))
-            .map(|(pid, url)| (pid.parse().unwrap(), url.to_owned()))
+            .filter_map(|line| {
+                let mut parts = line.splitn(3, ' ');
+                Some((
+                    parts.next()?.parse().ok()?,
+                    parts.next()?.parse().ok()?,
+                    parts.next()?.to_owned(),
+                ))
+            })
             .collect()
     }
     fn pids(&self, url: &str) -> Vec<u32> {
@@ -1936,6 +1971,11 @@ async fn real_mpv_skip_while_a_prefetch_settles_waits_for_it_instead_of_a_second
     let tone = Tone::new();
     let hook = SlowYtdl::new(0.0, &serve_tone(&tone).await);
     let fake = FakeYtdl::new(0.5);
+    // A settling time far longer than any runner's hiccup, so cutting it short
+    // and not cutting it short can't be mistaken for each other.
+    let settle = 5.0;
+    let mut prefetcher = fake.prefetcher();
+    prefetcher.settle = Duration::from_secs_f64(settle);
     let run = async {
         let (tx, _rx) = unbounded_channel();
         let mut engine = Engine::new(config(), tx);
@@ -1943,33 +1983,42 @@ async fn real_mpv_skip_while_a_prefetch_settles_waits_for_it_instead_of_a_second
         tracks[1].play_url = NEXT_YOUTUBE.into();
         engine.command(Cmd::Play(tracks, 0)).await.unwrap();
         pump_until(&mut engine, |e| e.prefetch.is_some()).await;
+        let claimed = crate::ytdl_wait::now();
         // The user skips at once, well inside the prefetch's settling time.
+        let skipped = crate::ytdl_wait::now();
         engine.command(Cmd::Next).await.unwrap();
         // mpv's hook (Tonal as its yt-dlp) asks for the song.
         let (dir, ytdl) = (fake.dir(), fake.ytdl.clone());
-        let started = Instant::now();
         let (out, code) = tokio::task::spawn_blocking(move || {
             crate::ytdl_wait::answer(&dir, ytdl.as_os_str(), &FakeYtdl::hook_args(NEXT_YOUTUBE))
         })
         .await
         .unwrap();
-        let took = started.elapsed();
+        let runs = fake.log();
+        let started = runs
+            .iter()
+            .find(|(_, _, url)| url == NEXT_YOUTUBE)
+            .map(|(_, at, _)| *at)
+            .expect("the prefetch ran yt-dlp");
         println!(
-            "TIMING skip inside the settling time: hook answered after {took:?} (yt-dlp takes 0.5 s, settling 0.8 s)"
+            "TIMING skip inside the settling time: the prefetch's yt-dlp started {:.0} ms after the skip (settling {settle} s from {:.0} ms before it)",
+            (started - skipped) * 1000.0,
+            (skipped - claimed) * 1000.0,
         );
         assert_eq!(code, 0);
         assert!(String::from_utf8_lossy(&out).contains(NEXT_YOUTUBE));
-        assert_eq!(fake.pids(NEXT_YOUTUBE).len(), 1, "one yt-dlp for the song");
+        assert_eq!(runs.len(), 1, "one yt-dlp for the song: {runs:?}");
         assert!(
-            took < Duration::from_millis(1100),
-            "the skip did not cut the settling short: {took:?}"
+            started - skipped < settle / 2.0,
+            "the skip did not cut the settling short: yt-dlp started {:.3} s after it",
+            started - skipped
         );
         engine.command(Cmd::Stop).await.unwrap();
     };
     mpv::TEST_YTDL
         .scope(
             hook.0.clone(),
-            prefetch::TEST_PREFETCHER.scope(fake.prefetcher(), run),
+            prefetch::TEST_PREFETCHER.scope(prefetcher, run),
         )
         .await;
 }
@@ -2058,6 +2107,7 @@ async fn prefetch_then_crash() {
         dir: root.join("cache"),
         ytdl: Some(root.join("yt-dlp")),
         raw: Some(Vec::new()),
+        settle: prefetch::SETTLE,
     };
     let running = prefetcher.start(NEXT_YOUTUBE).unwrap();
     let log = root.join("runs.log");
