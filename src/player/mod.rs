@@ -157,12 +157,14 @@ fn filters(normalize: bool, equalizer: &Equalizer) -> String {
 }
 
 mod mpv;
+mod prefetch;
 mod quality;
 mod queue;
 #[cfg(test)]
 mod tests;
 
 use anyhow::Result;
+use futures::FutureExt;
 pub use mpv::AudioDevice;
 use mpv::{Disconnected, Launch, Message, Mpv};
 use quality::Quality;
@@ -369,10 +371,25 @@ struct Engine {
     /// Queue key of the next song when its crossfade load failed, so the fade
     /// isn't retried on every position update until the current song ends.
     fade_failed: Option<u64>,
+    /// Where to seek once the loading song is open: mpv refuses a seek until
+    /// then, so one made while yt-dlp resolves would be lost.
+    seek_on_load: Option<f64>,
+    /// The one prefetch of a song's yt-dlp answer that runs. Dropping it kills
+    /// its yt-dlp.
+    prefetch: Option<prefetch::Running>,
+    /// The last prefetch that failed, so it is retried only after a while.
+    prefetch_failed: Option<(String, Instant)>,
+    /// None when prefetching is off (tests that don't ask for it).
+    prefetcher: Option<prefetch::Prefetcher>,
+    /// The current song is open in mpv (its file loaded), so its yt-dlp answer
+    /// is of no more use.
+    loaded: bool,
 }
 
 /// How long a song may take to load before it is treated as a failed load.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long a song whose prefetch failed (offline, no template yet) waits for another.
+const PREFETCH_RETRY: Duration = Duration::from_secs(60);
 
 impl Engine {
     fn new(mut config: PlayerConfig, events: UnboundedSender<PlayerEvent>) -> Self {
@@ -414,6 +431,11 @@ impl Engine {
             held: None,
             load_deadline: None,
             fade_failed: None,
+            seek_on_load: None,
+            prefetch: None,
+            prefetch_failed: None,
+            prefetcher: prefetch::Prefetcher::new(),
+            loaded: false,
         }
     }
 
@@ -439,6 +461,7 @@ impl Engine {
                 let _ = self.stop_playback().await;
             }
         }
+        self.stop_prefetch();
         if let Some(mpv) = &mut self.active {
             mpv.shutdown().await;
         }
@@ -578,6 +601,7 @@ impl Engine {
         }
     }
     fn announce(&mut self) {
+        self.loaded = false;
         self.fade_failed = None;
         self.pos = 0.0;
         self.played = 0.0;
@@ -624,6 +648,7 @@ impl Engine {
         // Any new load (user skip, jump, an answer) ends a hold on a failed entry.
         self.held = None;
         self.load_deadline = None;
+        self.seek_on_load = None;
         // Commit the target track/position before any transport operation, so a
         // failed cancellation, spawn, pause or load recovers the requested track.
         self.announce();
@@ -660,6 +685,8 @@ impl Engine {
     async fn stop_playback(&mut self) -> Result<()> {
         self.held = None;
         self.load_deadline = None;
+        self.seek_on_load = None;
+        self.stop_prefetch();
         self.cancel_fade().await?;
         self.pending = None;
         self.quality = Quality::default();
@@ -690,6 +717,7 @@ impl Engine {
         if self.active.is_none() || self.queue.current.is_none() {
             return Ok(());
         }
+        self.prefetch_next();
         self.active_send(json!(["playlist-clear"])).await?;
         if self.config.gapless
             && !self.crossfading()
@@ -708,6 +736,65 @@ impl Engine {
         }
         Ok(())
     }
+    /// Has the yt-dlp answer for the song Next would play fetched now, so
+    /// skipping to it or reaching it does not wait a second or two for yt-dlp.
+    /// At most one prefetch runs. One is kept only for the song Next would play,
+    /// or for the song now loading (its hook waits for it, and it skips the rest
+    /// of its settling time); any other, including one for the song already
+    /// open, is stopped. None starts while a song loads, so two yt-dlp runs never
+    /// compete. Only YouTube: SoundCloud's links expire in minutes.
+    fn prefetch_next(&mut self) {
+        let Some(prefetcher) = self.prefetcher.clone() else {
+            return;
+        };
+        if let Some(running) = &mut self.prefetch
+            && running.task.is_finished()
+        {
+            if !matches!((&mut running.task).now_or_never(), Some(Ok(true))) {
+                self.prefetch_failed = Some((running.url.clone(), Instant::now()));
+            }
+            self.prefetch = None;
+        }
+        let current = self
+            .queue
+            .track()
+            .map(|track| crate::sources::mpv_url(&track.play_url));
+        let target = self
+            .queue
+            .next(self.config.repeat, false)
+            .filter(|index| Some(*index) != self.queue.current)
+            .and_then(|index| self.queue.at(index))
+            .map(|track| crate::sources::mpv_url(&track.play_url))
+            .filter(|url| crate::sources::is_youtube_url(url) && Some(url) != current.as_ref());
+        let loading = |url: &String| Some(url) == current.as_ref() && !self.loaded;
+        match &self.prefetch {
+            Some(running) if loading(&running.url) => running.hurry(),
+            Some(running) if Some(&running.url) != target.as_ref() => self.prefetch = None,
+            _ => {}
+        }
+        let Some(url) = target else {
+            return;
+        };
+        if self.load_deadline.is_some()
+            || self.held.is_some()
+            || self.prefetch.is_some()
+            || self
+                .prefetch_failed
+                .as_ref()
+                .is_some_and(|(failed, at)| *failed == url && at.elapsed() < PREFETCH_RETRY)
+        {
+            return;
+        }
+        match prefetcher.start(&url) {
+            Ok(running) => self.prefetch = Some(running),
+            Err(true) => {}
+            Err(false) => self.prefetch_failed = Some((url, Instant::now())),
+        }
+    }
+    /// Stops the running prefetch, killing its yt-dlp.
+    fn stop_prefetch(&mut self) {
+        self.prefetch = None;
+    }
     async fn seek(&mut self, secs: f64, relative: bool) -> Result<()> {
         if self.queue.current.is_none() || self.held.is_some() {
             return Ok(());
@@ -720,6 +807,13 @@ impl Engine {
             "absolute+exact"
         };
         self.seeked = self.paused;
+        if self.load_deadline.is_some() && self.fade.is_none() {
+            // Still loading: seek once the file is open. A crash restart in the
+            // meantime reloads at `pos`, so it keeps the target too.
+            self.seek_on_load = Some(target);
+            self.pos = target;
+            return Ok(());
+        }
         let result = async {
             self.cancel_fade().await?;
             self.active_send(json!(["seek", if relative { secs } else { target }, mode]))
@@ -1015,6 +1109,7 @@ impl Engine {
         self.failures += 1;
         self.pending = None;
         self.load_deadline = None;
+        self.seek_on_load = None;
         // Every YouTube load error is held for a fallback, not only bot blocks, on purpose: music should always play.
         if let (Some(key), Some(track)) = (self.queue.key(), self.queue.track())
             && crate::sources::is_youtube_url(&track.play_url)
@@ -1262,7 +1357,15 @@ impl Engine {
                 None => {}
             },
             Some("start-file") => self.quality.reset(),
-            Some("file-loaded") => self.load_deadline = None,
+            Some("file-loaded") => {
+                self.load_deadline = None;
+                self.loaded = true;
+                self.prefetch_next();
+                if let Some(target) = self.seek_on_load.take() {
+                    self.active_send(json!(["seek", target, "absolute+exact"]))
+                        .await?;
+                }
+            }
             Some("end-file") if value["reason"] == "eof" => {
                 if self.fade.is_some() {
                     self.finish_fade().await?;
@@ -1477,6 +1580,7 @@ impl Engine {
         std::mem::swap(&mut self.active, &mut self.standby);
         self.queue.current = self.queue.index_of(fade.next);
         self.announce();
+        self.loaded = fade.ready;
         if !fade.ready {
             // The song ended before the next one finished loading: the load now
             // belongs to the active player, so it gets the same hang watchdog.

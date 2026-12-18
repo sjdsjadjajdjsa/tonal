@@ -1506,3 +1506,532 @@ async fn real_mpv_playback_smoke() {
     .unwrap();
     println!("PASS normalization toggle, volume, shutdown (event channel closed)");
 }
+
+/// A stand-in yt-dlp for mpv's hook: answers `delay` seconds late with a -J
+/// result that plays `tone`, the way a slow YouTube extraction does.
+struct SlowYtdl(PathBuf);
+impl SlowYtdl {
+    fn new(delay: f64, stream: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "tonal-test-ytdl-{}-{}.sh",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let answer = json!({"id": "slow", "title": "slow", "url": stream, "ext": "wav",
+            "format_id": "0", "acodec": "pcm_s16le", "vcodec": "none", "protocol": "file"});
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\nsleep {delay}\nprintf '%s\\n' '{answer}'\n"),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        Self(path)
+    }
+}
+impl Drop for SlowYtdl {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Serves `tone` over HTTP, as the stream links yt-dlp hands out are (mpv
+/// refuses local paths from yt-dlp).
+async fn serve_tone(tone: &Tone) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let body = std::fs::read(&tone.0).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let body = body.clone();
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                let mut buf = [0; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match socket.read(&mut buf).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => request.extend_from_slice(&buf[..n]),
+                    }
+                }
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}/tone.wav")
+}
+
+const SLOW_YOUTUBE: &str = "https://music.youtube.com/watch?v=tonal-slow0";
+
+#[tokio::test]
+async fn real_mpv_skip_and_volume_during_slow_resolve_are_immediate() {
+    let tone = Tone::new();
+    let ytdl = SlowYtdl::new(6.0, &serve_tone(&tone).await);
+    mpv::TEST_YTDL
+        .scope(ytdl.0.clone(), async {
+            let (tx, _rx) = unbounded_channel();
+            let mut engine = Engine::new(config(), tx);
+            let mut tracks = tone.tracks();
+            tracks[0].play_url = SLOW_YOUTUBE.into();
+            engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+            // yt-dlp is now resolving the first song.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let started = Instant::now();
+            engine.command(Cmd::Volume(20.0)).await.unwrap();
+            let volume = started.elapsed();
+            assert_eq!(property(&mut engine, "volume").await, json!(20.0));
+            let skip = Instant::now();
+            engine.command(Cmd::Next).await.unwrap();
+            let command = skip.elapsed();
+            pump_until(&mut engine, |e| e.queue.current == Some(1) && e.pos > 0.05).await;
+            let audio = skip.elapsed();
+            println!(
+                "TIMING volume during resolve {volume:?}; skip command {command:?}; skip to audio {audio:?} (resolve takes 6 s)"
+            );
+            assert!(audio < Duration::from_secs(2), "skip waited for the old resolve");
+            assert_eq!(property(&mut engine, "volume").await, json!(20.0));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn real_mpv_seek_while_loading_lands_once_loaded() {
+    let tone = Tone::new();
+    let ytdl = SlowYtdl::new(1.0, &serve_tone(&tone).await);
+    mpv::TEST_YTDL
+        .scope(ytdl.0.clone(), async {
+            let (tx, mut rx) = unbounded_channel();
+            let mut engine = Engine::new(config(), tx);
+            let mut tracks = tone.tracks();
+            tracks[0].play_url = SLOW_YOUTUBE.into();
+            engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+            while rx.try_recv().is_ok() {}
+            // The user drags the slider (or presses a seek media key) while the song resolves.
+            engine.command(Cmd::Seek(4.0, false)).await.unwrap();
+            pump_until(&mut engine, |e| e.pos > 0.05).await;
+            // Give a failed seek's error reply time to arrive.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            while let Ok(message) = engine.ipc_rx.try_recv() {
+                engine.message(message).await.unwrap();
+            }
+            let errors = errors(&mut rx);
+            println!(
+                "RESULT seek during load: playing from {:.2} s, errors {errors:?}",
+                engine.pos
+            );
+            assert!(errors.is_empty(), "{errors:?}");
+            assert!(engine.pos >= 3.9, "the seek was dropped: at {}", engine.pos);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn real_mpv_sends_soundcloud_pages_straight_to_yt_dlp() {
+    let tone = Tone::new();
+    let ytdl = SlowYtdl::new(0.0, &serve_tone(&tone).await);
+    mpv::TEST_YTDL
+        .scope(ytdl.0.clone(), async {
+            let (tx, _rx) = unbounded_channel();
+            let mut engine = Engine::new(config(), tx);
+            let mut time_to_audio = async |url: &str| {
+                let mut tracks = tone.tracks();
+                tracks[0].play_url = url.into();
+                let started = Instant::now();
+                engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+                pump_until(&mut engine, |e| e.pos > 0.05).await;
+                started.elapsed()
+            };
+            time_to_audio(SLOW_YOUTUBE).await;
+            let youtube = time_to_audio(SLOW_YOUTUBE).await;
+            let soundcloud = time_to_audio("https://soundcloud.com/tonal-test/song").await;
+            println!("TIMING page to audio, yt-dlp answering at once: YouTube {youtube:?}, SoundCloud {soundcloud:?}");
+            // mpv used to download a SoundCloud page as if it were audio and only
+            // ask yt-dlp once that failed: a round trip to soundcloud.com per song.
+            assert!(
+                soundcloud < youtube + Duration::from_millis(150),
+                "SoundCloud {soundcloud:?} vs YouTube {youtube:?}"
+            );
+        })
+        .await;
+}
+
+/// A fake yt-dlp for prefetches: logs `pid url` for each run, takes `delay`
+/// seconds (in short sleeps, so a killed run leaves nothing behind for long),
+/// then answers like `yt-dlp -J`.
+struct FakeYtdl {
+    root: PathBuf,
+    ytdl: PathBuf,
+    log: PathBuf,
+}
+impl FakeYtdl {
+    fn new(delay: f64) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "tonal-test-pf-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(root.join("cache")).unwrap();
+        let (ytdl, log) = (root.join("yt-dlp"), root.join("runs.log"));
+        let steps = (delay * 10.0).round() as u32;
+        std::fs::write(
+            &ytdl,
+            format!(
+                "#!/bin/sh\nfor url; do :; done\necho \"$$ $url\" >> '{}'\ni=0\nwhile [ $i -lt {steps} ]; do sleep 0.1; i=$((i+1)); done\nprintf '{{\"id\":\"x\",\"url\":\"%s\"}}\\n' \"$url\"\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&ytdl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        // mpv's hook has run once, leaving its arguments for prefetches.
+        crate::ytdl_wait::remember(
+            &root.join("cache"),
+            &["-J", "--format", "bestaudio/best", "--", "x"].map(String::from),
+        );
+        Self { root, ytdl, log }
+    }
+    fn dir(&self) -> PathBuf {
+        self.root.join("cache")
+    }
+    fn prefetcher(&self) -> prefetch::Prefetcher {
+        prefetch::Prefetcher {
+            dir: self.dir(),
+            ytdl: Some(self.ytdl.clone()),
+            raw: Some(Vec::new()),
+        }
+    }
+    fn hook_args(url: &str) -> Vec<std::ffi::OsString> {
+        ["-J", "--format", "bestaudio/best", "--", url]
+            .map(std::ffi::OsString::from)
+            .to_vec()
+    }
+    fn runs(&self) -> Vec<(u32, String)> {
+        std::fs::read_to_string(&self.log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(pid, url)| (pid.parse().unwrap(), url.to_owned()))
+            .collect()
+    }
+    fn pids(&self, url: &str) -> Vec<u32> {
+        self.runs()
+            .into_iter()
+            .filter(|(_, u)| u == url)
+            .map(|(pid, _)| pid)
+            .collect()
+    }
+    /// Waits up to `secs` for the first run of `url` and returns its pid.
+    async fn started(&self, url: &str, secs: u64) -> u32 {
+        let deadline = Instant::now() + Duration::from_secs(secs);
+        loop {
+            if let Some(pid) = self.pids(url).first() {
+                return *pid;
+            }
+            assert!(Instant::now() < deadline, "no yt-dlp run for {url}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+impl Drop for FakeYtdl {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[cfg(unix)]
+fn alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+/// Waits up to `secs` for `pid` to be gone.
+#[cfg(unix)]
+async fn gone(pid: u32, secs: u64) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    while alive(pid) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    true
+}
+
+async fn prefetch_done(engine: &mut Engine) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !engine
+            .prefetch
+            .as_ref()
+            .is_some_and(|running| running.task.is_finished())
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("prefetch finished");
+}
+
+const NEXT_YOUTUBE: &str = "https://music.youtube.com/watch?v=tonal-next0";
+const THEN_YOUTUBE: &str = "https://music.youtube.com/watch?v=tonal-then0";
+
+#[tokio::test]
+async fn real_mpv_prefetch_hands_the_next_song_to_the_hook() {
+    let tone = Tone::new();
+    // mpv's own hook gets a fake too, so the gapless append never goes online.
+    let hook = SlowYtdl::new(0.0, &serve_tone(&tone).await);
+    let fake = FakeYtdl::new(0.5);
+    let run = async {
+        let (tx, _rx) = unbounded_channel();
+        let mut engine = Engine::new(config(), tx);
+        let mut tracks = tone.tracks();
+        tracks[1].play_url = NEXT_YOUTUBE.into();
+        engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+        // Not while the current song still loads: the two yt-dlp runs would compete.
+        assert!(engine.prefetch.is_none());
+        pump_until(&mut engine, |e| e.prefetch.is_some()).await;
+        prefetch_done(&mut engine).await;
+        // The user skips: mpv's hook (Tonal as its yt-dlp) asks for the song.
+        let started = Instant::now();
+        let (out, code) = crate::ytdl_wait::answer(
+            &fake.dir(),
+            fake.ytdl.as_os_str(),
+            &FakeYtdl::hook_args(NEXT_YOUTUBE),
+        );
+        let took = started.elapsed();
+        println!("TIMING hook answer after the player's prefetch: {took:?} (yt-dlp takes 0.5 s)");
+        assert_eq!(code, 0);
+        assert!(String::from_utf8_lossy(&out).contains(NEXT_YOUTUBE));
+        assert!(took < Duration::from_millis(200), "{took:?}");
+        assert_eq!(fake.pids(NEXT_YOUTUBE).len(), 1);
+        // The answer was used up; the next time this song is next, it is fetched again.
+        engine.command(Cmd::Repeat(RepeatMode::Off)).await.unwrap();
+        prefetch_done(&mut engine).await;
+        assert_eq!(fake.pids(NEXT_YOUTUBE).len(), 2);
+        engine.command(Cmd::Stop).await.unwrap();
+    };
+    mpv::TEST_YTDL
+        .scope(
+            hook.0.clone(),
+            prefetch::TEST_PREFETCHER.scope(fake.prefetcher(), run),
+        )
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn real_mpv_prefetch_runs_one_at_a_time_and_is_killed_when_unneeded() {
+    let tone = Tone::new();
+    let hook = SlowYtdl::new(0.0, &serve_tone(&tone).await);
+    let fake = FakeYtdl::new(20.0);
+    let run = async {
+        let (tx, _rx) = unbounded_channel();
+        let mut engine = Engine::new(config(), tx);
+        let mut tracks = tone.tracks();
+        tracks[1].play_url = NEXT_YOUTUBE.into();
+        let mut then = tracks[1].clone();
+        then.play_url = THEN_YOUTUBE.into();
+        tracks.push(then);
+        engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+        pump_until(&mut engine, |e| e.prefetch.is_some()).await;
+        let next = fake.started(NEXT_YOUTUBE, 3).await;
+        assert!(alive(next));
+        // A burst of edits that keeps changing the next song: each one stops the
+        // prefetch before, and only the last starts a yt-dlp once they settle.
+        for _ in 0..3 {
+            engine.command(Cmd::Move(2, 1)).await.unwrap();
+        }
+        assert!(
+            gone(next, 2).await,
+            "the unneeded prefetch's yt-dlp was killed"
+        );
+        assert_eq!(
+            engine.prefetch.as_ref().map(|running| running.url.as_str()),
+            Some(THEN_YOUTUBE)
+        );
+        let then = fake.started(THEN_YOUTUBE, 3).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let running: Vec<u32> = fake
+            .runs()
+            .into_iter()
+            .map(|(pid, _)| pid)
+            .filter(|pid| alive(*pid))
+            .collect();
+        println!(
+            "RESULT prefetch runs {:?}, still running {running:?}",
+            fake.runs()
+        );
+        assert_eq!(running, [then], "one prefetch at a time");
+        assert_eq!(
+            fake.pids(NEXT_YOUTUBE).len(),
+            1,
+            "the burst started no extra runs"
+        );
+        // Stopping playback stops the prefetch.
+        engine.command(Cmd::Stop).await.unwrap();
+        assert!(engine.prefetch.is_none());
+        assert!(gone(then, 2).await, "Stop killed the prefetch's yt-dlp");
+    };
+    mpv::TEST_YTDL
+        .scope(
+            hook.0.clone(),
+            prefetch::TEST_PREFETCHER.scope(fake.prefetcher(), run),
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn real_mpv_skip_while_a_prefetch_settles_waits_for_it_instead_of_a_second_yt_dlp() {
+    let tone = Tone::new();
+    let hook = SlowYtdl::new(0.0, &serve_tone(&tone).await);
+    let fake = FakeYtdl::new(0.5);
+    let run = async {
+        let (tx, _rx) = unbounded_channel();
+        let mut engine = Engine::new(config(), tx);
+        let mut tracks = tone.tracks();
+        tracks[1].play_url = NEXT_YOUTUBE.into();
+        engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+        pump_until(&mut engine, |e| e.prefetch.is_some()).await;
+        // The user skips at once, well inside the prefetch's settling time.
+        engine.command(Cmd::Next).await.unwrap();
+        // mpv's hook (Tonal as its yt-dlp) asks for the song.
+        let (dir, ytdl) = (fake.dir(), fake.ytdl.clone());
+        let started = Instant::now();
+        let (out, code) = tokio::task::spawn_blocking(move || {
+            crate::ytdl_wait::answer(&dir, ytdl.as_os_str(), &FakeYtdl::hook_args(NEXT_YOUTUBE))
+        })
+        .await
+        .unwrap();
+        let took = started.elapsed();
+        println!(
+            "TIMING skip inside the settling time: hook answered after {took:?} (yt-dlp takes 0.5 s, settling 0.8 s)"
+        );
+        assert_eq!(code, 0);
+        assert!(String::from_utf8_lossy(&out).contains(NEXT_YOUTUBE));
+        assert_eq!(fake.pids(NEXT_YOUTUBE).len(), 1, "one yt-dlp for the song");
+        assert!(
+            took < Duration::from_millis(1100),
+            "the skip did not cut the settling short: {took:?}"
+        );
+        engine.command(Cmd::Stop).await.unwrap();
+    };
+    mpv::TEST_YTDL
+        .scope(
+            hook.0.clone(),
+            prefetch::TEST_PREFETCHER.scope(fake.prefetcher(), run),
+        )
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn real_mpv_prefetch_for_the_song_now_open_gives_way_to_the_next_one() {
+    let tone = Tone::new();
+    let hook = SlowYtdl::new(0.0, &serve_tone(&tone).await);
+    let fake = FakeYtdl::new(20.0);
+    let run = async {
+        let (tx, _rx) = unbounded_channel();
+        let mut engine = Engine::new(config(), tx);
+        let mut tracks = tone.tracks();
+        tracks[1].play_url = NEXT_YOUTUBE.into();
+        let mut then = tracks[1].clone();
+        then.play_url = THEN_YOUTUBE.into();
+        tracks.push(then);
+        engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+        pump_until(&mut engine, |e| e.prefetch.is_some()).await;
+        let next = fake.started(NEXT_YOUTUBE, 3).await;
+        // Skipped to while its prefetch runs: kept while the song loads...
+        engine.command(Cmd::Next).await.unwrap();
+        assert_eq!(
+            engine.prefetch.as_ref().map(|running| running.url.as_str()),
+            Some(NEXT_YOUTUBE)
+        );
+        // ...but once it is open, the prefetch can only waste work: it is stopped
+        // and the song after it is prefetched instead.
+        pump_until(&mut engine, |e| e.loaded).await;
+        assert_eq!(
+            engine.prefetch.as_ref().map(|running| running.url.as_str()),
+            Some(THEN_YOUTUBE)
+        );
+        assert!(gone(next, 2).await, "the open song's prefetch was killed");
+        let then = fake.started(THEN_YOUTUBE, 3).await;
+        engine.command(Cmd::Stop).await.unwrap();
+        assert!(gone(then, 2).await);
+    };
+    mpv::TEST_YTDL
+        .scope(
+            hook.0.clone(),
+            prefetch::TEST_PREFETCHER.scope(fake.prefetcher(), run),
+        )
+        .await;
+}
+
+/// Tonal quitting or crashing mid-prefetch takes its yt-dlp along. A second copy
+/// of this test binary starts a prefetch and exits at once without any cleanup
+/// (no drops run), as a crash would; its yt-dlp must not outlive it.
+#[cfg(unix)]
+#[tokio::test]
+async fn prefetch_yt_dlp_dies_with_tonal() {
+    let fake = FakeYtdl::new(30.0);
+    let status = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "player::tests::prefetch_then_crash",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("TONAL_TEST_CRASH_ROOT", &fake.root)
+        .stdout(std::process::Stdio::null())
+        .status();
+    let status = tokio::time::timeout(Duration::from_secs(30), status)
+        .await
+        .expect("helper exits")
+        .unwrap();
+    assert_eq!(status.code(), Some(3), "the helper got as far as its crash");
+    let pid = fake.started(NEXT_YOUTUBE, 1).await;
+    let started = Instant::now();
+    assert!(gone(pid, 3).await, "yt-dlp {pid} outlived Tonal");
+    println!(
+        "RESULT prefetch yt-dlp gone {:?} after Tonal exited",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+#[ignore = "run by prefetch_yt_dlp_dies_with_tonal"]
+async fn prefetch_then_crash() {
+    let Some(root) = std::env::var_os("TONAL_TEST_CRASH_ROOT").map(PathBuf::from) else {
+        return;
+    };
+    let prefetcher = prefetch::Prefetcher {
+        dir: root.join("cache"),
+        ytdl: Some(root.join("yt-dlp")),
+        raw: Some(Vec::new()),
+    };
+    let running = prefetcher.start(NEXT_YOUTUBE).unwrap();
+    let log = root.join("runs.log");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !std::fs::read_to_string(&log).is_ok_and(|text| text.contains(NEXT_YOUTUBE)) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!running.task.is_finished());
+    std::process::exit(3);
+}

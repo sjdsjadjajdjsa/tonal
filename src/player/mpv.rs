@@ -32,7 +32,46 @@ fn lean_config() -> Option<&'static std::path::Path> {
     .as_deref()
 }
 
+/// Page URLs mpv hands straight to yt-dlp: mpv's own list (YouTube, Twitch)
+/// plus SoundCloud. Otherwise mpv first downloads a SoundCloud page as if it were
+/// audio and only asks yt-dlp once that fails, about a second per song. Lua
+/// patterns on the URL without its scheme; no commas, as script-opts splits on them.
+const YTDL_FIRST: &str = "^%w+%.youtube%.com/|^youtube%.com/|^youtu%.be/|^%w+%.twitch%.tv/|^twitch%.tv/|^soundcloud%.com/|^%w+%.soundcloud%.com/";
+
 const LEAN: &str = "osc=no\ninput-default-bindings=no\nload-stats-overlay=no\nload-console=no\nload-osd-console=no\nload-select=no\nload-positioning=no\nload-commands=no\nload-context-menu=no\n";
+
+/// Makes a helper process Tonal starts (mpv, a prefetching yt-dlp) die with Tonal,
+/// however Tonal ends. Dropping its `Child` kills it; Linux kills it through
+/// PR_SET_PDEATHSIG when Tonal exits or crashes. Call `watch_from_tonal` once it
+/// runs for Windows and macOS.
+pub(super) fn die_with_tonal(command: &mut Command) {
+    command.kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(crate::sources::CREATE_NO_WINDOW);
+    #[cfg(target_os = "linux")]
+    // SAFETY: prctl is async-signal-safe and touches only the new process.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
+    }
+}
+
+/// The other half of `die_with_tonal`: Windows puts the child in Tonal's Job
+/// Object, macOS starts its watcher (`stop_with_parent`). Keep the returned
+/// watcher as long as the child.
+#[cfg(all(unix, not(target_os = "linux")))]
+pub(super) fn watch_from_tonal(child: &Child) -> Option<Child> {
+    child.id().and_then(stop_with_parent)
+}
+#[cfg(not(all(unix, not(target_os = "linux"))))]
+pub(super) fn watch_from_tonal(child: &Child) -> Option<Child> {
+    #[cfg(windows)]
+    crate::job::adopt(child.raw_handle());
+    let _ = child;
+    None
+}
 
 /// Linux kills mpv through PR_SET_PDEATHSIG and Windows through a Job Object
 /// (src/job.rs). macOS has neither, so a small shell stops mpv once Tonal is gone,
@@ -81,6 +120,8 @@ fn socket_dir() -> PathBuf {
 #[cfg(test)]
 tokio::task_local! {
     pub(super) static SPAWN_FAILURES: std::cell::Cell<usize>;
+    /// The yt-dlp mpv's hook runs in this task's tests, like the wrapper in the app.
+    pub(super) static TEST_YTDL: PathBuf;
 }
 
 /// Request id of commands whose replies nobody waits for and whose errors are dropped.
@@ -273,6 +314,7 @@ impl Mpv {
         // and it waits until YouTube's stream links work before mpv opens them.
         // Before Tonal has downloaded its yt-dlp (macOS) there is none yet; the
         // wrapper then looks it up on PATH each time mpv runs it.
+        let mut script_opts = vec![format!("ytdl_hook-include={YTDL_FIRST}")];
         #[cfg(not(test))]
         if let Some(wrapper) = std::env::current_exe()
             .ok()
@@ -281,9 +323,14 @@ impl Mpv {
         {
             let real = crate::sources::find_on_path("yt-dlp")
                 .map_or_else(|| "yt-dlp".into(), PathBuf::into_os_string);
-            command.arg(format!("--script-opts=ytdl_hook-ytdl_path={wrapper}"));
+            script_opts.push(format!("ytdl_hook-ytdl_path={wrapper}"));
             command.env(crate::ytdl_wait::REAL, real);
         }
+        #[cfg(test)]
+        if let Ok(path) = TEST_YTDL.try_with(|path| path.clone()) {
+            script_opts.push(format!("ytdl_hook-ytdl_path={}", path.display()));
+        }
+        command.arg(format!("--script-opts={}", script_opts.join(",")));
         // Deno under the hook must never stop to ask a question.
         command
             .env("DENO_NO_PROMPT", "1")
@@ -294,26 +341,12 @@ impl Mpv {
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
-        #[cfg(windows)]
-        command.creation_flags(crate::sources::CREATE_NO_WINDOW);
-        #[cfg(target_os = "linux")]
-        unsafe {
-            command.pre_exec(|| {
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-                Ok(())
-            });
-        }
+            .stderr(Stdio::null());
+        die_with_tonal(&mut command);
         let mut child = command
             .spawn()
             .context("could not start mpv (is it installed?)")?;
-        #[cfg(all(unix, not(target_os = "linux")))]
-        let watcher = child.id().and_then(stop_with_parent);
-        #[cfg(not(all(unix, not(target_os = "linux"))))]
-        let watcher = None;
-        #[cfg(windows)]
-        crate::job::adopt(child.raw_handle());
+        let watcher = watch_from_tonal(&child);
         let deadline = Instant::now() + Duration::from_secs(5);
         let stream = loop {
             #[cfg(unix)]
