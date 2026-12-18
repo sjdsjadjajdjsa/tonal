@@ -233,14 +233,22 @@ export component PlayerBar inherits Rectangle {
         accent: root.wave-accent;
     }
 
+    // The middle column is sized here and the two sides get equal halves of what is
+    // left, so the play button sits on the bar's centre whatever the sides hold.
+    // As wide as the old stretch layout made it (a quarter of the extra room each side,
+    // half to the middle), never past 620px, and narrow enough that the buttons on the
+    // right (322px) keep a 16px gap. At the narrowest windows the gap gives way before
+    // the five play buttons (232px) would squeeze.
+    private property <length> middle-width: max(232px, min(620px, (root.width - 418px) / 2, root.width - 40px - 2 * (322px + 16px)));
+    private property <length> side-gap: min(16px, (root.width - 40px - root.middle-width) / 2 - 322px);
+    private property <length> side-width: (root.width - 40px - root.middle-width) / 2 - root.side-gap;
+
     if !root.mini: HorizontalLayout {
         padding-left: 20px;
         padding-right: 20px;
-        spacing: 16px;
+        spacing: root.side-gap;
         HorizontalLayout {
-            horizontal-stretch: 1;
-            min-width: 260px;
-            preferred-width: 0px;
+            width: root.side-width;
             spacing: 14px;
             VerticalLayout {
                 alignment: center;
@@ -294,9 +302,7 @@ export component PlayerBar inherits Rectangle {
             Rectangle { horizontal-stretch: 1; }
         }
         VerticalLayout {
-            max-width: 620px;
-            min-width: 240px;
-            horizontal-stretch: 2;
+            width: root.middle-width;
             alignment: center;
             spacing: 6px;
             HorizontalLayout {
@@ -339,9 +345,7 @@ export component PlayerBar inherits Rectangle {
             }
         }
         HorizontalLayout {
-            horizontal-stretch: 1;
-            min-width: 326px;
-            preferred-width: 0px;
+            width: root.side-width;
             alignment: end;
             spacing: 4px;
             eq-slot := VerticalLayout { alignment: center; IconButton { icon: Icons.equalizer; active: root.panel == "eq"; icon-size: 17px; clicked => { root.command("eq"); } } }
