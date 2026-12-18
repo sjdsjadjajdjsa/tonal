@@ -2,6 +2,16 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.12.6 - 2026-12-17
+
+### Faster
+- **Skipping to the next song, and one song moving on to the next,** now starts in about a tenth of a second instead of one and a half to two: while a song plays, Tonal already looks up the next YouTube song.
+- **SoundCloud songs start about a second sooner:** Tonal asks yt-dlp for them straight away instead of first trying the page as if it were audio.
+
+### Fixed
+- **Seeking while a song is still loading** (the slider, the seek media keys, or Previous on a song restored at launch) now jumps there once the song opens, instead of being lost with an "mpv: error running command" message.
+- The play controls sit in the exact middle of the player bar, so they line up under the cover in the full-screen player, and nothing overlaps in a narrow window.
+
 ## 0.12.5 - 2026-12-17
 
 ### Fixed
