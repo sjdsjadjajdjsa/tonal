@@ -3,6 +3,7 @@
 
 use anyhow::Result;
 use parking_lot::Mutex;
+use reqwest::header::HeaderMap;
 use serde::Deserialize;
 use std::{path::PathBuf, process::Command, time::Duration};
 
@@ -106,16 +107,40 @@ fn asset() -> Option<&'static str> {
     }
 }
 
-/// Asks GitHub for the latest release.
+/// Asks GitHub for the latest release. When the API turns us away (it allows 60 checks an
+/// hour per address, which a VPN's shared address often uses up) or fails in any other
+/// way, the release page answers instead.
 pub async fn check() -> Result<State> {
-    let release: Release = super::client()
+    let api = match from_api().await {
+        Ok(state) => return Ok(state),
+        Err(e) => e,
+    };
+    log::warn!("Update check via the GitHub API: {api:#}; trying the release page");
+    match from_page().await {
+        Ok(state) => Ok(state),
+        Err(e) => {
+            log::warn!("Update check via the release page: {e:#}");
+            Err(api)
+        }
+    }
+}
+
+async fn from_api() -> Result<State> {
+    let response = super::client()
         .get(LATEST)
         .header("Accept", "application/vnd.github+json")
         .send()
-        .await?
-        .error_for_status()?
-        .json()
         .await?;
+    let status = response.status();
+    if !status.is_success() {
+        let headers = response.headers().clone();
+        let body = response.text().await.unwrap_or_default();
+        if let Some(limit) = rate_limit(status.as_u16(), &headers, &body, now_secs()) {
+            return Err(limit.into());
+        }
+        anyhow::bail!("GitHub answered {status}");
+    }
+    let release: Release = response.json().await?;
     if !newer(&release.tag_name, &running()) {
         return Ok(State::Current);
     }
@@ -131,6 +156,118 @@ pub async fn check() -> Result<State> {
         version: release.tag_name.trim_start_matches('v').to_owned(),
         url,
     })
+}
+
+/// The latest release without the API: github.com sends the latest release page on to
+/// `/releases/tag/vX.Y.Z`. This way has no release notes, and it offers an install only
+/// when the release's SHA256SUMS lists this install's download (install checks it again).
+async fn from_page() -> Result<State> {
+    let tag = latest_tag().await?;
+    if !newer(&tag, &running()) {
+        return Ok(State::Current);
+    }
+    NOTES.lock().clear();
+    let url = match asset() {
+        Some(name) => listed(&tag, name).await,
+        None => None,
+    };
+    Ok(State::Available {
+        version: tag.trim_start_matches('v').to_owned(),
+        url,
+    })
+}
+
+/// The tag of the latest release, like "v0.12.4", from where its page leads.
+async fn latest_tag() -> Result<String> {
+    use anyhow::Context;
+    let response = super::client().get(PAGE).send().await?.error_for_status()?;
+    let url = response.url().as_str();
+    tag_from_url(url)
+        .map(str::to_owned)
+        .with_context(|| format!("No release tag in {url}"))
+}
+
+/// The download `name` of release `tag`, if the release lists a checksum for it.
+async fn listed(tag: &str, name: &str) -> Option<String> {
+    let sums = super::client()
+        .get(format!("{DOWNLOADS}{tag}/SHA256SUMS"))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .ok()?
+        .text()
+        .await
+        .ok()?;
+    expected_sum(&sums, name)?;
+    Some(format!("{DOWNLOADS}{tag}/{name}"))
+}
+
+/// The tag in a release page address like `…/releases/tag/v0.12.4`.
+fn tag_from_url(url: &str) -> Option<&str> {
+    let (_, rest) = url.split_once("/releases/tag/")?;
+    let tag = rest.split(['/', '?', '#']).next()?;
+    (is_plain(tag) && parse(tag).is_some()).then_some(tag)
+}
+
+/// GitHub turned a check away because too many came from this address.
+#[derive(Debug, PartialEq)]
+pub struct RateLimited {
+    /// Seconds until GitHub takes checks again, when it said.
+    wait_secs: Option<u64>,
+}
+
+impl std::fmt::Display for RateLimited {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self.wait_secs {
+            Some(secs) => write!(f, "GitHub rate limit reached, resets in {secs}s"),
+            None => write!(f, "GitHub rate limit reached"),
+        }
+    }
+}
+
+impl std::error::Error for RateLimited {}
+
+/// The longest wait worth showing: GitHub's limit resets within the hour, so more
+/// means a wrong clock or header.
+const MAX_WAIT_SECS: u64 = 3600;
+
+/// A rate limit in GitHub's answer: 429, or 403 with no requests left or saying so.
+fn rate_limit(status: u16, headers: &HeaderMap, body: &str, now: u64) -> Option<RateLimited> {
+    let header = |name| headers.get(name)?.to_str().ok().map(str::trim);
+    let used_up = header("x-ratelimit-remaining") == Some("0")
+        || body.to_ascii_lowercase().contains("rate limit");
+    if !(status == 429 || status == 403 && used_up) {
+        return None;
+    }
+    let wait_secs = header("retry-after")
+        .and_then(|s| s.parse().ok())
+        .or_else(|| {
+            let reset: u64 = header("x-ratelimit-reset")?.parse().ok()?;
+            Some(reset.saturating_sub(now))
+        })
+        .filter(|secs| *secs <= MAX_WAIT_SECS);
+    Some(RateLimited { wait_secs })
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// What to say when a check someone asked for failed.
+pub fn failure_message(error: &anyhow::Error) -> String {
+    match error.downcast_ref::<RateLimited>() {
+        Some(RateLimited {
+            wait_secs: Some(secs),
+        }) => {
+            let minutes = secs.div_ceil(60).max(1);
+            let s = if minutes == 1 { "" } else { "s" };
+            format!("GitHub is busy, try again in {minutes} minute{s}")
+        }
+        Some(_) => "GitHub is busy, try again later".into(),
+        None => "Couldn't reach GitHub to check for updates".into(),
+    }
 }
 
 /// The release notes of `version` (like "0.12.0") as plain text.
@@ -454,5 +591,96 @@ mod tests {
         );
         assert!(is_plain("v1.2.0") && is_plain("tonal-setup-x86_64.exe"));
         assert!(!is_plain("..") && !is_plain("a&b.exe") && !is_plain("%TEMP%") && !is_plain(""));
+    }
+
+    #[test]
+    fn reads_the_tag_from_the_release_page_address() {
+        let base = "https://github.com/sjdsjadjajdjsa/tonal/releases";
+        assert_eq!(
+            tag_from_url(&format!("{base}/tag/v0.12.4")),
+            Some("v0.12.4")
+        );
+        assert_eq!(
+            tag_from_url(&format!("{base}/tag/v1.0.0?x=1#y")),
+            Some("v1.0.0")
+        );
+        assert_eq!(tag_from_url(&format!("{base}/tag/v1.0.0/")), Some("v1.0.0"));
+        assert_eq!(tag_from_url(&format!("{base}/latest")), None);
+        assert_eq!(tag_from_url(base), None);
+        assert_eq!(tag_from_url(&format!("{base}/tag/nightly")), None);
+        assert_eq!(tag_from_url(&format!("{base}/tag/v1.0.0%2F..")), None);
+    }
+
+    #[test]
+    fn tells_a_rate_limit_from_other_failures() {
+        let headers = |pairs: &[(&'static str, &str)]| {
+            let mut map = HeaderMap::new();
+            for (name, value) in pairs {
+                map.insert(*name, value.parse().unwrap());
+            }
+            map
+        };
+        let now = 1_000_000;
+        let used_up = headers(&[
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", "1000600"),
+        ]);
+        let limit = rate_limit(403, &used_up, "", now).unwrap();
+        assert_eq!(limit.wait_secs, Some(600));
+        assert_eq!(
+            failure_message(&limit.into()),
+            "GitHub is busy, try again in 10 minutes"
+        );
+        let body = r#"{"message":"API rate limit exceeded for 1.2.3.4."}"#;
+        let limit = rate_limit(403, &HeaderMap::new(), body, now).unwrap();
+        assert_eq!(limit.wait_secs, None);
+        assert_eq!(
+            failure_message(&limit.into()),
+            "GitHub is busy, try again later"
+        );
+        let soon = headers(&[("retry-after", "30")]);
+        let limit = rate_limit(429, &soon, "", now).unwrap();
+        assert_eq!(
+            failure_message(&limit.into()),
+            "GitHub is busy, try again in 1 minute"
+        );
+        let far = headers(&[
+            ("x-ratelimit-remaining", "0"),
+            ("x-ratelimit-reset", "1000000000000"),
+        ]);
+        let limit = rate_limit(403, &far, "", now).unwrap();
+        assert_eq!(limit.wait_secs, None);
+        assert_eq!(
+            failure_message(&limit.into()),
+            "GitHub is busy, try again later"
+        );
+        let hour = headers(&[("x-ratelimit-reset", "1003600")]);
+        let limit = rate_limit(429, &hour, "", now).unwrap();
+        assert_eq!(
+            failure_message(&limit.into()),
+            "GitHub is busy, try again in 60 minutes"
+        );
+        let left = headers(&[("x-ratelimit-remaining", "12")]);
+        assert_eq!(rate_limit(403, &left, "Forbidden", now), None);
+        assert_eq!(rate_limit(500, &used_up, "", now), None);
+        assert_eq!(rate_limit(404, &HeaderMap::new(), "", now), None);
+        assert_eq!(
+            failure_message(&anyhow::anyhow!("dns error")),
+            "Couldn't reach GitHub to check for updates"
+        );
+    }
+
+    #[test]
+    #[ignore = "needs the network"]
+    fn live_latest_from_the_release_page() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let tag = latest_tag().await.unwrap();
+            println!("latest from the release page: {tag}");
+            let download = listed(&tag, "tonal-macos-arm64.dmg").await;
+            println!("installable download: {download:?}");
+            assert!(parse(&tag).is_some() && newer(&tag, "v0.0.1"));
+            assert!(download.is_some());
+        });
     }
 }

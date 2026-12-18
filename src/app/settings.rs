@@ -201,7 +201,7 @@ impl Controller {
                 Err(e) => {
                     log::warn!("Update check: {e:#}");
                     if !quiet {
-                        this.status("Couldn't reach GitHub to check for updates");
+                        this.status(update::failure_message(&e));
                     }
                     State::Failed
                 }
