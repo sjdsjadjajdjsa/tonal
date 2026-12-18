@@ -2,6 +2,11 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.12.7 - unreleased
+
+### Fixed
+- **Skipping quickly through YouTube or SoundCloud songs** no longer leaves the lookups for the songs you skipped running in the background, slowing down the one you stopped on.
+
 ## 0.12.6 - 2026-12-17
 
 ### Faster

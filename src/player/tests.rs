@@ -2123,3 +2123,134 @@ async fn prefetch_then_crash() {
     assert!(!running.task.is_finished());
     std::process::exit(3);
 }
+
+/// Tonal as mpv's yt-dlp, the way the app runs it (`ytdl_wait::run`): the helper
+/// test `as_ytdl_wrapper` in a process of its own, over `fake`'s yt-dlp.
+#[cfg(unix)]
+impl FakeYtdl {
+    /// The wrapper started directly, with these hook arguments.
+    fn wrapper(&self, url: &str) -> tokio::process::Command {
+        let args = self.root.join("wrap-args");
+        let hook = FakeYtdl::hook_args(url);
+        let lines: Vec<_> = hook.iter().map(|a| a.to_str().unwrap()).collect();
+        std::fs::write(&args, lines.join("\n")).unwrap();
+        let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "player::tests::as_ytdl_wrapper",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("TONAL_TEST_WRAP_ROOT", &self.root)
+            .env("TONAL_TEST_WRAP_ARGS", &args)
+            .stdout(std::process::Stdio::null())
+            .kill_on_drop(true);
+        command
+    }
+    /// A script for mpv's `ytdl_path` that becomes the wrapper (exec), so mpv
+    /// kills the wrapper itself when it gives up a song. The answer goes out on
+    /// fd 3, the hook's stdout; libtest's own lines go to stderr.
+    fn wrapper_hook(&self) -> PathBuf {
+        let path = self.root.join("hook.sh");
+        let root = self.root.display();
+        std::fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{root}/wrap-args.'$$\nexport TONAL_TEST_WRAP_ROOT='{root}' TONAL_TEST_WRAP_ARGS='{root}/wrap-args.'$$\nexec 3>&1 1>&2\nexec '{}' --exact player::tests::as_ytdl_wrapper --ignored --nocapture\n",
+                std::env::current_exe().unwrap().display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "run as the yt-dlp wrapper by the tests that kill it"]
+fn as_ytdl_wrapper() {
+    let (Some(root), Some(args)) = (
+        std::env::var_os("TONAL_TEST_WRAP_ROOT").map(PathBuf::from),
+        std::env::var_os("TONAL_TEST_WRAP_ARGS"),
+    ) else {
+        return;
+    };
+    let args: Vec<std::ffi::OsString> = std::fs::read_to_string(args)
+        .unwrap()
+        .lines()
+        .map(Into::into)
+        .collect();
+    let (out, code) =
+        crate::ytdl_wait::answer(&root.join("cache"), root.join("yt-dlp").as_os_str(), &args);
+    if let Ok(mut hook) = std::fs::OpenOptions::new().write(true).open("/dev/fd/3") {
+        let _ = hook.write_all(&out);
+    }
+    std::process::exit(code);
+}
+
+/// mpv stops a skipped song's resolve by killing its yt-dlp (Tonal's wrapper)
+/// outright, SIGKILL or TerminateProcess, which it can't catch.
+#[cfg(unix)]
+#[tokio::test]
+async fn wrapper_yt_dlp_dies_with_the_wrapper() {
+    let fake = FakeYtdl::new(30.0);
+    let mut wrapper = fake.wrapper(NEXT_YOUTUBE).spawn().unwrap();
+    let pid = fake.started(NEXT_YOUTUBE, 10).await;
+    assert!(alive(pid));
+    wrapper.kill().await.unwrap();
+    let killed = Instant::now();
+    assert!(gone(pid, 3).await, "yt-dlp {pid} outlived its wrapper");
+    println!(
+        "RESULT wrapper's yt-dlp gone {:?} after the wrapper was killed",
+        killed.elapsed()
+    );
+}
+
+/// Four quick skips through YouTube songs used to leave three yt-dlp runs going
+/// for songs nobody waits for any more, slowing the one that is wanted.
+#[cfg(unix)]
+#[tokio::test]
+async fn real_mpv_fast_skips_leave_no_yt_dlp_behind() {
+    let fake = FakeYtdl::new(30.0);
+    let urls: Vec<String> = (0..4)
+        .map(|i| format!("https://music.youtube.com/watch?v=tonal-skip{i}"))
+        .collect();
+    let tracks: Vec<Track> = urls
+        .iter()
+        .enumerate()
+        .map(|(i, url)| track(&format!("skip-{i}"), url))
+        .collect();
+    mpv::TEST_YTDL
+        .scope(fake.wrapper_hook(), async {
+            let (tx, _rx) = unbounded_channel();
+            let mut engine = Engine::new(config(), tx);
+            engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+            let version = mpv_version(&mut engine).await;
+            // mpv only abandons a running yt-dlp hook from 0.40 on; older ones
+            // finish each resolve, so nothing is killed and nothing is left.
+            if version.is_some_and(|version| version < (0, 40)) {
+                println!("SKIP mpv {version:?} finishes every resolve");
+                return;
+            }
+            let mut pids = vec![fake.started(&urls[0], 10).await];
+            for url in &urls[1..] {
+                engine.command(Cmd::Next).await.unwrap();
+                pids.push(fake.started(url, 10).await);
+            }
+            let (skipped, current) = pids.split_at(3);
+            for pid in skipped {
+                assert!(
+                    gone(*pid, 3).await,
+                    "skipped song's yt-dlp {pid} still runs"
+                );
+            }
+            assert!(alive(current[0]), "the current song's yt-dlp was stopped");
+            println!("RESULT mpv {version:?}: after 4 skips only the current song's yt-dlp runs");
+            engine.command(Cmd::Stop).await.unwrap();
+            assert!(gone(current[0], 3).await, "yt-dlp outlived Stop");
+        })
+        .await;
+}

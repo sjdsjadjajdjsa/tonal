@@ -43,21 +43,16 @@ pub(super) fn die_with_tonal(command: &mut Command) {
     #[cfg(windows)]
     command.creation_flags(crate::sources::CREATE_NO_WINDOW);
     #[cfg(target_os = "linux")]
-    // SAFETY: prctl is async-signal-safe and touches only the new process.
-    unsafe {
-        command.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-            Ok(())
-        });
-    }
+    crate::lifetime::on_parent_death(command.as_std_mut(), libc::SIGKILL);
 }
 
 /// The other half of `die_with_tonal`: Windows puts the child in Tonal's Job
-/// Object, macOS starts its watcher (`stop_with_parent`). Keep the returned
+/// Object, macOS starts its watcher (`lifetime::stop_with_parent`). Keep the returned
 /// watcher as long as the child.
 #[cfg(all(unix, not(target_os = "linux")))]
 pub(super) fn watch_from_tonal(child: &Child) -> Option<Child> {
-    child.id().and_then(stop_with_parent)
+    let watcher = crate::lifetime::stop_with_parent(child.id()?)?;
+    Command::from(watcher).kill_on_drop(true).spawn().ok()
 }
 #[cfg(not(all(unix, not(target_os = "linux"))))]
 pub(super) fn watch_from_tonal(child: &Child) -> Option<Child> {
@@ -65,40 +60,6 @@ pub(super) fn watch_from_tonal(child: &Child) -> Option<Child> {
     crate::job::adopt(child.raw_handle());
     let _ = child;
     None
-}
-
-/// Linux kills mpv through PR_SET_PDEATHSIG and Windows through a Job Object
-/// (src/job.rs). macOS has neither, so a small shell stops mpv once Tonal is gone,
-/// even after Cmd+Q or a crash. It waits on a pipe whose write end only Tonal holds
-/// (close-on-exec), so it sleeps in `read` until the kernel closes that end with
-/// Tonal, instead of waking every second to check. The watcher dies with its `Mpv`.
-#[cfg(all(unix, not(target_os = "linux")))]
-fn stop_with_parent(mpv: u32) -> Option<Child> {
-    use std::os::fd::{FromRawFd, OwnedFd};
-    static READ_END: std::sync::OnceLock<Option<OwnedFd>> = std::sync::OnceLock::new();
-    let read = READ_END
-        .get_or_init(|| {
-            let mut fds = [0; 2];
-            // SAFETY: pipe() fills both descriptors on success; each is used once.
-            unsafe {
-                if libc::pipe(fds.as_mut_ptr()) != 0 {
-                    return None;
-                }
-                libc::fcntl(fds[0], libc::F_SETFD, libc::FD_CLOEXEC);
-                libc::fcntl(fds[1], libc::F_SETFD, libc::FD_CLOEXEC);
-                // The write end stays open, unowned, until the process exits.
-                Some(OwnedFd::from_raw_fd(fds[0]))
-            }
-        })
-        .as_ref()?;
-    Command::new("/bin/sh")
-        .args(["-c", &format!("read _; kill {mpv} 2>/dev/null")])
-        .stdin(Stdio::from(read.try_clone().ok()?))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .ok()
 }
 
 /// Where mpv's IPC socket goes. On Linux the temp folder is /tmp, which every user

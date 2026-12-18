@@ -7,6 +7,8 @@
 #[cfg(windows)]
 #[path = "../src/job.rs"]
 mod job;
+#[path = "../src/lifetime.rs"]
+mod lifetime;
 #[path = "../src/model.rs"]
 mod model;
 #[path = "../src/scenes/mod.rs"]

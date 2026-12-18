@@ -2,7 +2,9 @@
 //! yt-dlp) joins one Job Object that kills its members when the last handle to it
 //! closes. The handle is never closed by hand: Windows closes it when Tonal exits,
 //! however that happens, and takes the children with it. Processes those helpers
-//! start themselves (yt-dlp under mpv) join the job automatically.
+//! start themselves (yt-dlp under mpv) join the job automatically. Tonal's yt-dlp
+//! wrapper, which mpv ends with TerminateProcess on a skip, puts its yt-dlp in a
+//! job of its own as well (`lifetime::watch_from_parent`), nested in this one.
 
 use std::os::windows::io::RawHandle;
 use std::sync::OnceLock;

@@ -6,6 +6,7 @@ mod integrations;
 #[cfg(windows)]
 mod job;
 mod library;
+mod lifetime;
 mod media_controls;
 mod model;
 mod player;

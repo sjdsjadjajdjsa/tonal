@@ -101,14 +101,21 @@ fn answer_within(dir: &Path, real: &OsStr, args: &[OsString], wait: Duration) ->
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());
-    // Tonal is a windowed program with no console, so on Windows a console
-    // program it starts would open a terminal window of its own.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(crate::sources::CREATE_NO_WINDOW);
-    }
-    let output = match command.output() {
+    // mpv kills this wrapper outright when the song it resolves is skipped, so
+    // yt-dlp must go with it rather than run on, competing with the next song's.
+    // This also keeps Windows from opening a console window for it: Tonal is a
+    // windowed program with no console of its own.
+    crate::lifetime::die_with_parent(&mut command);
+    let output = command.spawn().and_then(|child| {
+        let watcher = crate::lifetime::watch_from_parent(&child);
+        let output = child.wait_with_output();
+        if let Some(mut watcher) = watcher {
+            let _ = watcher.kill();
+            let _ = watcher.wait();
+        }
+        output
+    });
+    let output = match output {
         Ok(output) => output,
         Err(e) => {
             eprintln!("ERROR: could not run yt-dlp: {e}");
