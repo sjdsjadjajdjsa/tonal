@@ -188,6 +188,7 @@ export component AppWindow inherits Window {
     in property <string> artist-name;
     in property <image> artist-image;
     in property <string> artist-source;
+    in property <string> artist-top-heading: "Popular";
     in property <bool> browse-loading;
     in property <[CardRow]> albums;
     in property <[CardRow]> singles;
@@ -772,6 +773,7 @@ export component AppWindow inherits Window {
                             name: root.artist-name;
                             image: root.artist-image;
                             source: root.artist-source;
+                            top-heading: root.artist-top-heading;
                             loading: root.browse-loading;
                             tracks: root.tracks;
                             playlists: root.playlists;
@@ -1248,6 +1250,7 @@ export component AppWindow inherits Window {
             title: root.now-title;
             artists: root.now-artists;
             album: root.now-album-title;
+            album-link: root.now-album;
             year: root.now-year;
             lyrics: root.lyrics;
             lyric-index: root.lyric-index;

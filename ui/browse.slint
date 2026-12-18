@@ -405,6 +405,8 @@ export component ArtistView inherits Rectangle {
     in property <[CardRow]> albums;
     in property <[CardRow]> singles;
     in property <[CardRow]> similar;
+    /// "Popular", or "Latest" when the source can't rank songs by plays.
+    in property <string> top-heading: "Popular";
     callback action(string);
     callback play(int);
     callback like(int);
@@ -435,7 +437,7 @@ export component ArtistView inherits Rectangle {
                 action(a) => { root.action(a); }
             }
             if root.tracks.length > 0: VerticalLayout {
-                Label { text: "Popular"; height: 40px; font-size: 16px; font-weight: 650; }
+                Label { text: root.top-heading; height: 40px; font-size: 16px; font-weight: 650; }
                 TrackList {
                     fixed: true;
                     height: root.tracks.length * 56px;

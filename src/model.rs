@@ -82,6 +82,9 @@ pub struct ArtistPage {
     pub albums: Vec<AlbumRef>,
     pub singles: Vec<AlbumRef>,
     pub similar: Vec<ArtistCard>,
+    /// `top` is the newest uploads rather than the most played (SoundCloud without play
+    /// counts), so the page heads it "Latest".
+    pub latest: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -110,7 +113,12 @@ impl Track {
         }]
     }
 
+    /// The song's album as a link, for sources that have album pages (YouTube Music and
+    /// local files). SoundCloud and Audius may name an album but can't open one.
     pub fn album_ref(&self) -> Option<AlbumRef> {
+        if !matches!(self.source, SourceKind::YouTube | SourceKind::Local) {
+            return None;
+        }
         let title = self.album.clone().filter(|a| !a.trim().is_empty())?;
         Some(AlbumRef {
             source: self.source,

@@ -9,6 +9,8 @@ export component NowPlayingView inherits Rectangle {
     in property <string> title;
     in property <[string]> artists;
     in property <string> album;
+    /// The album name opens its page (src/model.rs `album_ref`).
+    in property <bool> album-link;
     in property <string> year;
     in property <[LyricRow]> lyrics;
     in property <int> lyric-index: -1;
@@ -178,6 +180,7 @@ export component NowPlayingView inherits Rectangle {
                 text: root.album;
                 font-size: 13px;
                 color: Theme.faint;
+                enabled: root.album-link;
                 clicked => { root.open-album(); }
             }
             if root.album != "" && root.year != "": Label { text: "·"; font-size: 13px; color: Theme.faint; }

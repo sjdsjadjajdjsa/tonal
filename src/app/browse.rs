@@ -389,12 +389,14 @@ impl Controller {
         }
         let name = page.artist.name.clone();
         let source = page.artist.source.label().to_string();
+        let heading = if page.latest { "Latest" } else { "Popular" };
         let albums: Vec<_> = page.albums.iter().map(album_card).collect();
         let singles: Vec<_> = page.singles.iter().map(album_card).collect();
         let similar: Vec<_> = page.similar.iter().map(artist_card).collect();
         self.ui_for(generation, move |w| {
             w.set_artist_name(name.into());
             w.set_artist_source(source.into());
+            w.set_artist_top_heading(heading.into());
             models::update(w.get_albums(), cards(albums));
             models::update(w.get_singles(), cards(singles));
             models::update(w.get_similar(), cards(similar));

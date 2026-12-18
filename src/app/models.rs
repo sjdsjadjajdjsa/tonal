@@ -18,6 +18,7 @@ pub fn rows(library: &Library, tracks: &[Track]) -> Vec<TrackRow> {
             title: t.title.clone().into(),
             artist: t.artist.clone().into(),
             album: t.album.clone().unwrap_or_default().into(),
+            album_link: t.album_ref().is_some(),
             duration: t
                 .duration_secs
                 .filter(|d| *d > 0.0)

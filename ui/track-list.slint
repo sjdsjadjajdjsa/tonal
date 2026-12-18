@@ -12,6 +12,8 @@ export struct TrackRow {
     liked: bool,
     art: image,
     artists: [string],
+    /// The album name opens an album page (not for SoundCloud or Audius).
+    album-link: bool,
     /// Added by autoplay (src/app/autoplay.rs).
     auto: bool,
 }
@@ -239,7 +241,7 @@ component TrackItem inherits Rectangle {
                 LinkText {
                     text: root.track.album;
                     font-size: 12.5px;
-                    enabled: root.track.album != "";
+                    enabled: root.track.album-link;
                     clicked => { root.album(); }
                 }
             }
@@ -353,7 +355,7 @@ export component TrackList inherits Rectangle {
     private property <length> menu-y;
     private property <int> menu-index: -1;
     private property <TrackMenu> menu-info;
-    private property <bool> menu-album: !root.album-view && root.menu-index >= 0 && root.menu-index < root.tracks.length && root.tracks[root.menu-index].album != "";
+    private property <bool> menu-album: !root.album-view && root.menu-index >= 0 && root.menu-index < root.tracks.length && root.tracks[root.menu-index].album-link;
     /// The menu's height, added up from what it shows: the popup is placed before it is
     /// laid out, and a menu near the bottom needs it to open upwards.
     private property <length> menu-height: 8px
