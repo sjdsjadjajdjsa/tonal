@@ -2151,13 +2151,15 @@ impl FakeYtdl {
     /// A script for mpv's `ytdl_path` that becomes the wrapper (exec), so mpv
     /// kills the wrapper itself when it gives up a song. The answer goes out on
     /// fd 3, the hook's stdout; libtest's own lines go to stderr.
-    fn wrapper_hook(&self) -> PathBuf {
+    /// `limit`: how long it lets yt-dlp run, in ms (the app's 20 s when None).
+    fn wrapper_hook(&self, limit: Option<u64>) -> PathBuf {
         let path = self.root.join("hook.sh");
         let root = self.root.display();
+        let limit = limit.map_or_else(String::new, |ms| format!(" TONAL_TEST_WRAP_LIMIT={ms}"));
         std::fs::write(
             &path,
             format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{root}/wrap-args.'$$\nexport TONAL_TEST_WRAP_ROOT='{root}' TONAL_TEST_WRAP_ARGS='{root}/wrap-args.'$$\nexec 3>&1 1>&2\nexec '{}' --exact player::tests::as_ytdl_wrapper --ignored --nocapture\n",
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{root}/wrap-args.'$$\nexport TONAL_TEST_WRAP_ROOT='{root}' TONAL_TEST_WRAP_ARGS='{root}/wrap-args.'$${limit}\nexec 3>&1 1>&2\nexec '{}' --exact player::tests::as_ytdl_wrapper --ignored --nocapture\n",
                 std::env::current_exe().unwrap().display()
             ),
         )
@@ -2183,8 +2185,17 @@ fn as_ytdl_wrapper() {
         .lines()
         .map(Into::into)
         .collect();
-    let (out, code) =
-        crate::ytdl_wait::answer(&root.join("cache"), root.join("yt-dlp").as_os_str(), &args);
+    let limit = std::env::var("TONAL_TEST_WRAP_LIMIT")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(crate::ytdl_wait::YTDL_TIMEOUT, Duration::from_millis);
+    let (out, code) = crate::ytdl_wait::answer_within(
+        &root.join("cache"),
+        root.join("yt-dlp").as_os_str(),
+        &args,
+        crate::ytdl_wait::HOOK_WAIT,
+        limit,
+    );
     if let Ok(mut hook) = std::fs::OpenOptions::new().write(true).open("/dev/fd/3") {
         let _ = hook.write_all(&out);
     }
@@ -2224,7 +2235,7 @@ async fn real_mpv_fast_skips_leave_no_yt_dlp_behind() {
         .map(|(i, url)| track(&format!("skip-{i}"), url))
         .collect();
     mpv::TEST_YTDL
-        .scope(fake.wrapper_hook(), async {
+        .scope(fake.wrapper_hook(None), async {
             let (tx, _rx) = unbounded_channel();
             let mut engine = Engine::new(config(), tx);
             engine.command(Cmd::Play(tracks, 0)).await.unwrap();
@@ -2251,6 +2262,66 @@ async fn real_mpv_fast_skips_leave_no_yt_dlp_behind() {
             println!("RESULT mpv {version:?}: after 4 skips only the current song's yt-dlp runs");
             engine.command(Cmd::Stop).await.unwrap();
             assert!(gone(current[0], 3).await, "yt-dlp outlived Stop");
+        })
+        .await;
+}
+
+/// A yt-dlp that never answers is stopped at the wrapper's limit, failing the
+/// load then instead of at the player's load timeout.
+#[cfg(unix)]
+#[test]
+fn hung_yt_dlp_is_stopped_at_the_limit() {
+    let fake = FakeYtdl::new(30.0);
+    let started = Instant::now();
+    let (out, code) = crate::ytdl_wait::answer_within(
+        &fake.dir(),
+        fake.ytdl.as_os_str(),
+        &FakeYtdl::hook_args(NEXT_YOUTUBE),
+        crate::ytdl_wait::HOOK_WAIT,
+        Duration::from_millis(800),
+    );
+    let took = started.elapsed();
+    let (pid, ran_from, _) = fake.log()[0].clone();
+    let ran = crate::ytdl_wait::now() - ran_from;
+    println!("RESULT hung yt-dlp stopped after {took:?} (limit 800 ms; it ran {ran:.2} s)");
+    assert_eq!((out.as_slice(), code), (&b""[..], 1));
+    // yt-dlp logs its start a little after it starts.
+    assert!(ran >= 0.6, "stopped before the limit: ran {ran:.2} s");
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(!alive(pid), "yt-dlp {pid} still runs");
+}
+
+/// The whole way, with real mpv: a song whose yt-dlp hangs fails over once the
+/// wrapper's limit is up (1.5 s here, 20 s in the app), not after LOAD_TIMEOUT.
+#[cfg(unix)]
+#[tokio::test]
+async fn real_mpv_hung_yt_dlp_fails_the_load_at_the_wrapper_limit() {
+    let tone = Tone::new();
+    let fake = FakeYtdl::new(30.0);
+    mpv::TEST_YTDL
+        .scope(fake.wrapper_hook(Some(1500)), async {
+            let (tx, mut rx) = unbounded_channel();
+            let mut engine = Engine::new(config(), tx);
+            let mut tracks = tone.tracks();
+            tracks[0].play_url = NEXT_YOUTUBE.into();
+            engine.command(Cmd::Play(tracks, 0)).await.unwrap();
+            let pid = fake.started(NEXT_YOUTUBE, 10).await;
+            pump_until(&mut engine, |e| e.held.is_some()).await;
+            let failed_at = crate::ytdl_wait::now();
+            let (_, ran_from, _) = fake.log()[0].clone();
+            let ran = failed_at - ran_from;
+            println!(
+                "RESULT hung yt-dlp: the load failed {ran:.2} s after yt-dlp started (limit 1.5 s)"
+            );
+            assert!(
+                std::iter::from_fn(|| rx.try_recv().ok())
+                    .any(|e| matches!(e, PlayerEvent::LoadFailed { .. }))
+            );
+            // yt-dlp logs its start a little after it starts.
+            assert!(ran >= 1.3, "failed before the limit: {ran:.2} s");
+            assert!(ran < 8.0, "failed long after the limit: {ran:.2} s");
+            assert!(engine.load_deadline.is_none());
+            assert!(!alive(pid), "yt-dlp {pid} still runs");
         })
         .await;
 }

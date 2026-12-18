@@ -12,9 +12,9 @@
 use std::{
     ffi::{OsStr, OsString},
     fs::File,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Output, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -29,7 +29,14 @@ const FRESH: Duration = Duration::from_secs(30 * 60);
 pub const PREFETCH_TIMEOUT: Duration = Duration::from_secs(25);
 /// Longest the hook waits for a prefetch of its song still running before it
 /// runs yt-dlp itself, leaving that run time inside the load timeout too.
-const HOOK_WAIT: Duration = Duration::from_secs(10);
+pub const HOOK_WAIT: Duration = Duration::from_secs(10);
+/// Longest yt-dlp may take to answer the hook before it counts as hung and the
+/// load fails, so the player moves on instead of waiting out its own 45 s load
+/// timeout. yt-dlp's answer takes 1.1 to 3.1 s (YouTube, with or without a
+/// JavaScript runtime, cold caches included; SoundCloud about 1.5 s).
+pub const YTDL_TIMEOUT: Duration = Duration::from_secs(20);
+/// Longest the hook holds an answer for YouTube's `available_at` (`wait_for`).
+pub const MAX_AVAILABLE_WAIT: Duration = Duration::from_secs(15);
 /// The hook's arguments, with this in place of the URL.
 const URL_SLOT: &str = "{url}";
 
@@ -81,10 +88,17 @@ pub fn prefetch_dir() -> PathBuf {
 /// What mpv's hook gets for `args`: the prefetched answer when there is one (or
 /// one is being fetched), otherwise the real yt-dlp's, once its streams work.
 pub fn answer(dir: &Path, real: &OsStr, args: &[OsString]) -> (Vec<u8>, i32) {
-    answer_within(dir, real, args, HOOK_WAIT)
+    answer_within(dir, real, args, HOOK_WAIT, YTDL_TIMEOUT)
 }
 
-fn answer_within(dir: &Path, real: &OsStr, args: &[OsString], wait: Duration) -> (Vec<u8>, i32) {
+/// `answer`, waiting up to `wait` for a prefetch in flight and `limit` for yt-dlp.
+pub(crate) fn answer_within(
+    dir: &Path,
+    real: &OsStr,
+    args: &[OsString],
+    wait: Duration,
+    limit: Duration,
+) -> (Vec<u8>, i32) {
     forget_old(dir);
     let text: Option<Vec<String>> = args.iter().map(|a| a.to_str().map(str::to_owned)).collect();
     if let Some(args) = &text {
@@ -108,7 +122,7 @@ fn answer_within(dir: &Path, real: &OsStr, args: &[OsString], wait: Duration) ->
     crate::lifetime::die_with_parent(&mut command);
     let output = command.spawn().and_then(|child| {
         let watcher = crate::lifetime::watch_from_parent(&child);
-        let output = child.wait_with_output();
+        let output = wait_within(child, limit);
         if let Some(mut watcher) = watcher {
             let _ = watcher.kill();
             let _ = watcher.wait();
@@ -116,7 +130,11 @@ fn answer_within(dir: &Path, real: &OsStr, args: &[OsString], wait: Duration) ->
         output
     });
     let output = match output {
-        Ok(output) => output,
+        Ok(Some(output)) => output,
+        Ok(None) => {
+            eprintln!("ERROR: yt-dlp gave no answer in {} s", limit.as_secs_f64());
+            return (Vec::new(), 1);
+        }
         Err(e) => {
             eprintln!("ERROR: could not run yt-dlp: {e}");
             return (Vec::new(), 1);
@@ -124,6 +142,53 @@ fn answer_within(dir: &Path, real: &OsStr, args: &[OsString], wait: Duration) ->
     };
     wait_until_available(&output.stdout);
     (output.stdout, output.status.code().unwrap_or(1))
+}
+
+/// yt-dlp's output once it exits, or None when it is still running after
+/// `limit`: then it is stopped, as a hung one would otherwise hold the load.
+fn wait_within(mut child: Child, limit: Duration) -> std::io::Result<Option<Output>> {
+    let stdout = child.stdout.take();
+    let (sent, answer) = std::sync::mpsc::channel();
+    // Read on a thread so a large answer never fills the pipe while this waits.
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut stdout) = stdout {
+            let _ = stdout.read_to_end(&mut buf);
+        }
+        let _ = sent.send(buf);
+    });
+    match answer.recv_timeout(limit) {
+        Ok(stdout) => Ok(Some(Output {
+            status: child.wait()?,
+            stdout,
+            stderr: Vec::new(),
+        })),
+        Err(_) => {
+            stop(&mut child);
+            Ok(None)
+        }
+    }
+}
+
+/// Stops a hung yt-dlp: SIGTERM first where there is one, which yt-dlp's
+/// standalone Linux build hands on to the Python process it starts, then a kill.
+fn stop(child: &mut Child) {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: kill only sends a signal, to the child this process started and has not reaped.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// The right to prefetch one song: holds its lock, which the hook waits on, until
@@ -359,7 +424,7 @@ pub fn available_at(json: &[u8]) -> Option<f64> {
 
 /// Time left until `at`, plus a little slack, never more than 15 s.
 pub fn wait_for(at: f64, now: f64) -> Duration {
-    Duration::from_secs_f64((at - now + 0.5).clamp(0.0, 15.0))
+    Duration::from_secs_f64((at - now + 0.5).clamp(0.0, MAX_AVAILABLE_WAIT.as_secs_f64()))
 }
 
 pub fn now() -> f64 {
@@ -500,6 +565,7 @@ mod tests {
             fake.ytdl.as_os_str(),
             &Fake::hook_args(B),
             Duration::from_secs(5),
+            YTDL_TIMEOUT,
         );
         let waited = started.elapsed();
         println!(
@@ -518,6 +584,7 @@ mod tests {
             fake.ytdl.as_os_str(),
             &Fake::hook_args(B),
             Duration::from_millis(300),
+            YTDL_TIMEOUT,
         );
         let waited = started.elapsed();
         println!("TIMING hung prefetch: hook ran its own yt-dlp after {waited:?}");

@@ -394,8 +394,18 @@ struct Engine {
 /// on macOS: YouTube about 1.2 to 1.9 s without a prefetch, SoundCloud 2.1 to
 /// 3.2 s; this leaves room for a slow network or yt-dlp's first run.
 const FADE_LEAD: Duration = Duration::from_secs(10);
-/// How long a song may take to load before it is treated as a failed load.
-const LOAD_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long a song may take to load before it is treated as a failed load. A
+/// hung yt-dlp fails sooner, in the wrapper (`ytdl_wait::YTDL_TIMEOUT`, 20 s);
+/// this catches whatever else hangs (mpv opening the stream). It is the longest
+/// the wrapper may still be at work: waiting for a prefetch, running yt-dlp,
+/// then holding the answer for YouTube's `available_at` (measured: 4 to 6 s
+/// after yt-dlp answers, or about 15 s for some songs, so a load can take 19 s),
+/// so a load still under way is never cut short.
+const LOAD_TIMEOUT: Duration = Duration::from_secs(
+    crate::ytdl_wait::HOOK_WAIT.as_secs()
+        + crate::ytdl_wait::YTDL_TIMEOUT.as_secs()
+        + crate::ytdl_wait::MAX_AVAILABLE_WAIT.as_secs(),
+);
 /// How long a song whose prefetch failed (offline, no template yet) waits for another.
 const PREFETCH_RETRY: Duration = Duration::from_secs(60);
 
