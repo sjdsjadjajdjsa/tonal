@@ -1508,8 +1508,13 @@ async fn real_mpv_playback_smoke() {
 }
 
 /// A stand-in yt-dlp for mpv's hook: answers `delay` seconds late with a -J
-/// result that plays `tone`, the way a slow YouTube extraction does.
+/// result that plays `tone`, the way a slow YouTube extraction does. Each run
+/// logs when it started (Unix seconds) and the URL it was given.
 struct SlowYtdl(PathBuf);
+
+/// Shell that prints the time in Unix seconds with milliseconds; macOS' date
+/// has no sub-second format, perl is on every Unix runner.
+const SHELL_NOW: &str = "$(perl -MTime::HiRes=time -e 'printf \"%.3f\", time')";
 impl SlowYtdl {
     fn new(delay: f64, stream: &str) -> Self {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1522,7 +1527,10 @@ impl SlowYtdl {
             "format_id": "0", "acodec": "pcm_s16le", "vcodec": "none", "protocol": "file"});
         std::fs::write(
             &path,
-            format!("#!/bin/sh\nsleep {delay}\nprintf '%s\\n' '{answer}'\n"),
+            format!(
+                "#!/bin/sh\nfor url; do :; done\necho \"{SHELL_NOW} $url\" >> '{}.log'\nsleep {delay}\nprintf '%s\\n' '{answer}'\n",
+                path.display()
+            ),
         )
         .unwrap();
         #[cfg(unix)]
@@ -1533,9 +1541,21 @@ impl SlowYtdl {
         Self(path)
     }
 }
+impl SlowYtdl {
+    /// When each run started and the URL it got, in order.
+    fn runs(&self) -> Vec<(f64, String)> {
+        std::fs::read_to_string(self.0.with_extension("sh.log"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(at, url)| (at.parse().unwrap(), url.to_owned()))
+            .collect()
+    }
+}
 impl Drop for SlowYtdl {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(self.0.with_extension("sh.log"));
     }
 }
 
@@ -1635,30 +1655,46 @@ async fn real_mpv_seek_while_loading_lands_once_loaded() {
 }
 
 #[tokio::test]
-async fn real_mpv_sends_soundcloud_pages_straight_to_yt_dlp() {
+async fn real_mpv_hands_youtube_and_soundcloud_pages_to_yt_dlp_first() {
     let tone = Tone::new();
     let ytdl = SlowYtdl::new(0.0, &serve_tone(&tone).await);
     mpv::TEST_YTDL
         .scope(ytdl.0.clone(), async {
             let (tx, _rx) = unbounded_channel();
             let mut engine = Engine::new(config(), tx);
-            let mut time_to_audio = async |url: &str| {
+            let mut play = async |url: &str| {
                 let mut tracks = tone.tracks();
                 tracks[0].play_url = url.into();
-                let started = Instant::now();
+                let runs = ytdl.runs().len();
+                let started = crate::ytdl_wait::now();
                 engine.command(Cmd::Play(tracks, 0)).await.unwrap();
                 pump_until(&mut engine, |e| e.pos > 0.05).await;
-                started.elapsed()
+                let path = property(&mut engine, "path").await;
+                let (at, asked) = ytdl.runs().get(runs).cloned().expect("mpv ran yt-dlp");
+                (path, asked, at - started)
             };
-            time_to_audio(SLOW_YOUTUBE).await;
-            let youtube = time_to_audio(SLOW_YOUTUBE).await;
-            let soundcloud = time_to_audio("https://soundcloud.com/tonal-test/song").await;
-            println!("TIMING page to audio, yt-dlp answering at once: YouTube {youtube:?}, SoundCloud {soundcloud:?}");
+            play(SLOW_YOUTUBE).await;
+            let soundcloud = "https://soundcloud.com/tonal-test/song";
+            let mut delays = Vec::new();
+            for url in [SLOW_YOUTUBE, soundcloud] {
+                let (path, asked, delay) = play(url).await;
+                println!(
+                    "TIMING {url}: yt-dlp started {:.0} ms after the load",
+                    delay * 1000.0
+                );
+                // Marked for the hook, which on every mpv runs yt-dlp before mpv
+                // tries the page itself, and hands yt-dlp the plain page URL.
+                assert_eq!(path, json!(format!("ytdl://{url}")));
+                assert_eq!(asked, url);
+                delays.push(delay);
+            }
             // mpv used to download a SoundCloud page as if it were audio and only
             // ask yt-dlp once that failed: a round trip to soundcloud.com per song.
             assert!(
-                soundcloud < youtube + Duration::from_millis(150),
-                "SoundCloud {soundcloud:?} vs YouTube {youtube:?}"
+                delays[1] < delays[0] + 0.15 && delays[1] < 1.0,
+                "SoundCloud waited {:.3} s for yt-dlp, YouTube {:.3} s",
+                delays[1],
+                delays[0]
             );
         })
         .await;

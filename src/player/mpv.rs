@@ -32,12 +32,6 @@ fn lean_config() -> Option<&'static std::path::Path> {
     .as_deref()
 }
 
-/// Page URLs mpv hands straight to yt-dlp: mpv's own list (YouTube, Twitch)
-/// plus SoundCloud. Otherwise mpv first downloads a SoundCloud page as if it were
-/// audio and only asks yt-dlp once that fails, about a second per song. Lua
-/// patterns on the URL without its scheme; no commas, as script-opts splits on them.
-const YTDL_FIRST: &str = "^%w+%.youtube%.com/|^youtube%.com/|^youtu%.be/|^%w+%.twitch%.tv/|^twitch%.tv/|^soundcloud%.com/|^%w+%.soundcloud%.com/";
-
 const LEAN: &str = "osc=no\ninput-default-bindings=no\nload-stats-overlay=no\nload-console=no\nload-osd-console=no\nload-select=no\nload-positioning=no\nload-commands=no\nload-context-menu=no\n";
 
 /// Makes a helper process Tonal starts (mpv, a prefetching yt-dlp) die with Tonal,
@@ -314,7 +308,7 @@ impl Mpv {
         // and it waits until YouTube's stream links work before mpv opens them.
         // Before Tonal has downloaded its yt-dlp (macOS) there is none yet; the
         // wrapper then looks it up on PATH each time mpv runs it.
-        let mut script_opts = vec![format!("ytdl_hook-include={YTDL_FIRST}")];
+        let mut script_opts: Vec<String> = Vec::new();
         #[cfg(not(test))]
         if let Some(wrapper) = std::env::current_exe()
             .ok()
@@ -330,7 +324,9 @@ impl Mpv {
         if let Ok(path) = TEST_YTDL.try_with(|path| path.clone()) {
             script_opts.push(format!("ytdl_hook-ytdl_path={}", path.display()));
         }
-        command.arg(format!("--script-opts={}", script_opts.join(",")));
+        if !script_opts.is_empty() {
+            command.arg(format!("--script-opts={}", script_opts.join(",")));
+        }
         // Deno under the hook must never stop to ask a question.
         command
             .env("DENO_NO_PROMPT", "1")

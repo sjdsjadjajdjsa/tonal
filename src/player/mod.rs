@@ -755,16 +755,17 @@ impl Engine {
             }
             self.prefetch = None;
         }
-        let current = self
-            .queue
-            .track()
-            .map(|track| crate::sources::mpv_url(&track.play_url));
+        // Songs are named by the page URL mpv's hook hands yt-dlp, as answers are.
+        let page = |track: &Track| {
+            crate::sources::hook_url(&crate::sources::mpv_url(&track.play_url)).map(str::to_owned)
+        };
+        let current = self.queue.track().and_then(|track| page(&track));
         let target = self
             .queue
             .next(self.config.repeat, false)
             .filter(|index| Some(*index) != self.queue.current)
             .and_then(|index| self.queue.at(index))
-            .map(|track| crate::sources::mpv_url(&track.play_url))
+            .and_then(page)
             .filter(|url| crate::sources::is_youtube_url(url) && Some(url) != current.as_ref());
         let loading = |url: &String| Some(url) == current.as_ref() && !self.loaded;
         match &self.prefetch {

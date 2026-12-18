@@ -472,15 +472,40 @@ fn fake_bot(url: &str) -> bool {
     is_youtube_url(url) && std::env::var_os("TONAL_DEBUG_FAKE_BOT").is_some_and(|v| v == "1")
 }
 
-/// The URL mpv loads for a track: the page URL, which mpv's yt-dlp hook
-/// resolves with Tonal's access strategy. Only the debug hook changes it, to an
-/// unloadable path so YouTube fails the way a bot block does.
+/// True when `url` is a SoundCloud page, judged by its parsed host.
+pub fn is_soundcloud_url(url: &str) -> bool {
+    url::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+        .is_some_and(|host| host == "soundcloud.com" || host.ends_with(".soundcloud.com"))
+}
+
+/// mpv's marker for a URL its ytdl hook resolves with yt-dlp straight away; the
+/// hook strips it, so yt-dlp sees the page URL.
+const YTDL_FIRST: &str = "ytdl://";
+
+/// The URL mpv loads for a track. YouTube and SoundCloud pages are marked for
+/// mpv's yt-dlp hook (Tonal's access strategy), so mpv never first downloads the
+/// page as if it were audio, about a second per song. The marker works on every
+/// mpv; the `include` list that does the same only exists from mpv 0.40. Only
+/// the debug hook changes it otherwise, to an unloadable path so YouTube fails
+/// the way a bot block does.
 pub fn mpv_url(url: &str) -> String {
     #[cfg(feature = "debug-hooks")]
     if fake_bot(url) {
         return "/nonexistent/tonal-debug-fake-bot-block".into();
     }
-    url.to_string()
+    if is_youtube_url(url) || is_soundcloud_url(url) {
+        format!("{YTDL_FIRST}{url}")
+    } else {
+        url.to_string()
+    }
+}
+
+/// The page URL mpv's hook hands yt-dlp for an `mpv_url`; None when mpv opens
+/// it itself (local files, direct streams).
+pub fn hook_url(mpv_url: &str) -> Option<&str> {
+    mpv_url.strip_prefix(YTDL_FIRST)
 }
 
 pub fn missing_tools() -> Vec<String> {
@@ -513,6 +538,28 @@ pub fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn youtube_and_soundcloud_go_to_yt_dlp_first() {
+        for page in [
+            "https://music.youtube.com/watch?v=abc",
+            "https://youtu.be/abc",
+            "https://soundcloud.com/artist/song",
+            "https://m.soundcloud.com/artist/song",
+        ] {
+            let url = mpv_url(page);
+            assert_eq!(url, format!("ytdl://{page}"));
+            assert_eq!(hook_url(&url), Some(page));
+        }
+        for direct in [
+            "/music/song.flac",
+            "https://api.audius.co/v1/tracks/x/stream?app_name=tonal",
+            "https://example.com/soundcloud.com/song",
+        ] {
+            assert_eq!(mpv_url(direct), direct);
+            assert_eq!(hook_url(direct), None);
+        }
+    }
 
     #[test]
     fn public_futures_are_send() {
