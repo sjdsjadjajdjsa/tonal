@@ -1,7 +1,7 @@
 name: ci
 
-# Pushes to main and pull requests: format, lint and tests on Linux and macOS, and a
-# check that every main view of the real app renders.
+# Pushes to main and pull requests: format, lint and tests on Linux and macOS, a
+# Windows build check, and a check that every main view of the real app renders.
 on:
   push:
     branches: [main]
@@ -39,6 +39,22 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+
+  windows:
+    # The release builds Windows on Linux with cargo-xwin; this compiles every target
+    # (tests included) natively, so Windows-only code breaks here instead of at a tag.
+    # No mpv on this runner, so nothing runs.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      # Same target and features as packaging/windows/build.sh.
+      - run: cargo check --all-targets --target x86_64-pc-windows-msvc --features bundled-sqlite
 
   ui:
     runs-on: ubuntu-24.04
