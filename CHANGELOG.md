@@ -2,6 +2,12 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.12.5 - 2026-12-17
+
+### Fixed
+- **Checking for updates on a VPN:** when GitHub has had too many checks from your network, Tonal finds the new version from the release page instead, still checks the download against the release's checksums before installing, and if GitHub is still busy it says when to try again instead of that it couldn't reach GitHub.
+- **SoundCloud artist pages** show the artist's photo and sharper song covers, list the most played songs first (headed "Latest" when SoundCloud gives no play counts), and the album names of SoundCloud and Audius songs no longer open an error page.
+
 ## 0.12.4 - 2026-12-15
 
 ### Changed
