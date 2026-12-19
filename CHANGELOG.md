@@ -2,7 +2,7 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.12.8 - 2026-12-19
 
 ### Fixed
 - **When a YouTube song can't play** (for example YouTube asks to confirm you're not a bot, which happens more on a VPN), Tonal plays a copy from SoundCloud or Audius within seconds instead of after a minute or more of silence. Its SoundCloud search now asks SoundCloud directly instead of yt-dlp, which could take a minute when SoundCloud's image server is slow, and SoundCloud's 30-second previews of subscriber-only songs are no longer picked.
