@@ -500,31 +500,19 @@ impl Controller {
     }
 
     /// Finds a playable copy of `track`. YouTube's own retry (new access
-    /// strategy) and the SoundCloud and Audius searches all start at once, but
-    /// YouTube always wins when its retry works: another source's copy plays
-    /// only after the retry has given up, and is ready by then.
+    /// strategy) and the SoundCloud and Audius searches all start at once.
+    /// YouTube wins when its retry works in time: another source's copy waits
+    /// for it at most `YOUTUBE_GRACE`, as the retry can try many strategies.
     async fn find_copy(&self, track: &Track) -> Option<Track> {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(bool, Option<Track>)>();
-        let mut youtube_running = self.start_youtube_retry(track, &tx);
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<(bool, Option<Track>)>();
+        let youtube_running = self.start_youtube_retry(track, &tx);
         self.start_searches(track, &tx);
         drop(tx);
-        let mut other: Option<Track> = None;
-        loop {
-            match rx.recv().await {
-                None => return other,
-                Some((true, Some(found))) => return Some(found),
-                Some((true, None)) => youtube_running = false,
-                Some((false, found)) => {
-                    if other.is_none() {
-                        other = found;
-                    }
-                }
-            }
-            if !youtube_running && other.is_some() {
-                return other;
-            }
-        }
+        pick_copy(rx, youtube_running, Self::YOUTUBE_GRACE).await
     }
+
+    /// Longest another source's copy waits for YouTube's retry to finish.
+    const YOUTUBE_GRACE: Duration = Duration::from_secs(3);
 
     /// Looks for a YouTube access strategy that loads the song again, at most
     /// once per song every `YOUTUBE_RETRY_GAP`. Sends exactly one `(true, _)`
@@ -607,6 +595,41 @@ impl Controller {
 }
 type CopySender = tokio::sync::mpsc::UnboundedSender<(bool, Option<Track>)>;
 
+/// The copy `find_copy` plays: YouTube's (`true`) as soon as its retry works,
+/// otherwise the first other copy once the retry gave up or `grace` after
+/// that copy arrived, whichever comes first.
+async fn pick_copy(
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<(bool, Option<Track>)>,
+    mut youtube_running: bool,
+    grace: Duration,
+) -> Option<Track> {
+    let mut other: Option<Track> = None;
+    let mut until: Option<tokio::time::Instant> = None;
+    loop {
+        let next = match until {
+            Some(until) => match tokio::time::timeout_at(until, rx.recv()).await {
+                Ok(next) => next,
+                Err(_) => return other,
+            },
+            None => rx.recv().await,
+        };
+        match next {
+            None => return other,
+            Some((true, Some(found))) => return Some(found),
+            Some((true, None)) => youtube_running = false,
+            Some((false, found)) => {
+                if other.is_none() && found.is_some() {
+                    other = found;
+                    until = Some(tokio::time::Instant::now() + grace);
+                }
+            }
+        }
+        if !youtube_running && other.is_some() {
+            return other;
+        }
+    }
+}
+
 /// Best playable match for a song on `source`. SoundCloud lists DRM-only
 /// uploads yt-dlp cannot play, so its top few are checked before one is used.
 async fn search_copy(
@@ -647,4 +670,66 @@ pub(super) fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(title: &str) -> Option<Track> {
+        Some(Track {
+            title: title.into(),
+            ..Default::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn another_copy_waits_for_youtube_only_briefly() {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send((false, song("soundcloud"))).unwrap();
+        // YouTube's retry still runs (tx open, no answer): the copy plays after the grace.
+        let started = std::time::Instant::now();
+        let picked = pick_copy(rx, true, Duration::from_millis(200)).await;
+        assert_eq!(picked.unwrap().title, "soundcloud");
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(200) && waited < Duration::from_secs(2));
+        drop(tx);
+    }
+
+    #[tokio::test]
+    async fn youtube_wins_within_the_grace_and_gives_way_when_it_gives_up() {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send((false, song("soundcloud"))).unwrap();
+        tx.send((true, song("youtube"))).unwrap();
+        let picked = pick_copy(rx, true, Duration::from_secs(30)).await;
+        assert_eq!(picked.unwrap().title, "youtube");
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send((false, None)).unwrap();
+        tx.send((false, song("audius"))).unwrap();
+        tx.send((true, None)).unwrap();
+        let started = std::time::Instant::now();
+        let picked = pick_copy(rx, true, Duration::from_secs(30)).await;
+        assert_eq!(picked.unwrap().title, "audius");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(tx);
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<(bool, Option<Track>)>();
+        drop(tx);
+        assert!(pick_copy(rx, true, Duration::from_secs(30)).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn without_a_youtube_retry_the_first_copy_plays_at_once() {
+        // The retry was skipped (not YouTube, or retried within YOUTUBE_RETRY_GAP).
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send((false, None)).unwrap();
+        tx.send((false, song("soundcloud"))).unwrap();
+        tx.send((false, song("audius"))).unwrap();
+        let started = std::time::Instant::now();
+        let picked = pick_copy(rx, false, Duration::from_secs(30)).await;
+        assert_eq!(picked.unwrap().title, "soundcloud");
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(tx);
+    }
 }

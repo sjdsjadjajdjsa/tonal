@@ -179,6 +179,9 @@ fn quote(value: &str) -> String {
 }
 
 static SETUP_DONE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// Longest `unblock` waits for a provider setup in progress (downloads and a
+/// `deno install` that can take minutes) before trying without it.
+const SETUP_WAIT: Duration = Duration::from_secs(5);
 static SETTING_UP: AtomicBool = AtomicBool::new(false);
 
 /// Starts the one-time PO token provider setup in the background.
@@ -445,8 +448,9 @@ pub async fn unblock(url: &str) -> Result<String, String> {
     prepare();
     let setup_done = SETUP_DONE.notified();
     if SETTING_UP.load(Ordering::SeqCst) {
-        // Give the provider setup that is running a chance to finish.
-        let _ = tokio::time::timeout(Duration::from_secs(90), setup_done).await;
+        // Give the provider setup that is running a moment, no more: a song is
+        // waiting on this. When it finishes later, the config is rewritten then.
+        let _ = tokio::time::timeout(SETUP_WAIT, setup_done).await;
     }
     let mut cooldown = GATE.lock().await;
     let deadline = Instant::now() + Duration::from_secs(120);
