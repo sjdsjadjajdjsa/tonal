@@ -2,7 +2,7 @@ mod audius;
 pub mod download;
 pub mod local;
 mod pot;
-mod same_song;
+pub mod same_song;
 mod soundcloud;
 mod youtube;
 mod youtube_browse;
@@ -10,7 +10,6 @@ mod youtube_browse;
 pub mod ytdlp_setup;
 
 use crate::model::{AlbumPage, AlbumRef, ArtistPage, ArtistRef, SourceKind, Track};
-pub use same_song::same_song;
 use std::sync::OnceLock;
 use std::time::Duration;
 

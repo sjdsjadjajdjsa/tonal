@@ -675,7 +675,7 @@ async fn search_copy(
         }
     };
     let same = matches.into_iter().filter(|found| {
-        let same = crate::sources::same_song(
+        let same = crate::sources::same_song::same_song(
             title,
             artist,
             duration,
@@ -792,7 +792,7 @@ mod tests {
                     t.title,
                     t.artist,
                     t.duration_secs,
-                    crate::sources::same_song(
+                    crate::sources::same_song::same_song(
                         title,
                         artist,
                         duration,
@@ -806,7 +806,7 @@ mod tests {
                     .map(|t| format!("{} by {}", t.title, t.artist)),
             );
             if let Some(found) = &strict {
-                assert!(crate::sources::same_song(
+                assert!(crate::sources::same_song::same_song(
                     title,
                     artist,
                     duration,
