@@ -487,11 +487,13 @@ impl Controller {
         log::warn!("Load failed for {}: {error}", track.title);
         let this = self.clone();
         tokio::spawn(async move {
-            match this.find_copy(&track).await {
+            let why = std::sync::Arc::new(std::sync::Mutex::new(None));
+            match this.find_copy(&track, &why).await {
                 Some(found) => this.apply_fallback(key, &track, found),
                 None => {
                     if this.is_current(key) {
-                        this.status(format!("Couldn't play {}", track.title));
+                        let why = why.lock().ok().and_then(|w| w.clone());
+                        this.status(couldnt_play(&track.title, why.as_deref()));
                     }
                     this.player.skip_failed(key);
                 }
@@ -500,24 +502,31 @@ impl Controller {
     }
 
     /// Finds a playable copy of `track`. YouTube's own retry (new access
-    /// strategy) and the SoundCloud and Audius searches all start at once.
-    /// YouTube wins when its retry works in time: another source's copy waits
-    /// for it at most `YOUTUBE_GRACE`, as the retry can try many strategies.
-    async fn find_copy(&self, track: &Track) -> Option<Track> {
+    /// strategy) and, when Settings allow it, the SoundCloud and Audius
+    /// searches start at once. YouTube wins whenever its retry works: another
+    /// source's copy plays only once the retry gave up, or after
+    /// `YOUTUBE_GRACE`, long enough for the retry to go through every
+    /// strategy. Another copy must be the same song (`sources::same_song`).
+    /// YouTube's last error goes to `why`.
+    async fn find_copy(&self, track: &Track, why: &YoutubeError) -> Option<Track> {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<(bool, Option<Track>)>();
-        let youtube_running = self.start_youtube_retry(track, &tx);
-        self.start_searches(track, &tx);
+        let youtube_running = self.start_youtube_retry(track, &tx, why);
+        if self.state.lock().settings.fallback_other_sources {
+            self.start_searches(track, &tx);
+        }
         drop(tx);
         pick_copy(rx, youtube_running, Self::YOUTUBE_GRACE).await
     }
 
-    /// Longest another source's copy waits for YouTube's retry to finish.
-    const YOUTUBE_GRACE: Duration = Duration::from_secs(3);
+    /// Longest another source's copy waits for YouTube's retry to finish. A
+    /// retry tries up to 16 strategies at 1 to 2 s each; 0.12.8's 3 s let
+    /// SoundCloud win before YouTube had really been tried.
+    const YOUTUBE_GRACE: Duration = Duration::from_secs(30);
 
     /// Looks for a YouTube access strategy that loads the song again, at most
     /// once per song every `YOUTUBE_RETRY_GAP`. Sends exactly one `(true, _)`
     /// answer; false when no retry was started.
-    fn start_youtube_retry(&self, track: &Track, tx: &CopySender) -> bool {
+    fn start_youtube_retry(&self, track: &Track, tx: &CopySender, why: &YoutubeError) -> bool {
         if !crate::sources::is_youtube_url(&track.play_url) {
             return false;
         }
@@ -534,14 +543,18 @@ impl Controller {
         }
         let tx = tx.clone();
         let original = track.clone();
+        let why = why.clone();
         tokio::spawn(async move {
             let found = match crate::sources::unblock_youtube(&original.play_url).await {
                 Ok(how) => {
                     log::info!("YouTube retry for {} ({how})", original.title);
                     Some(original)
                 }
-                Err(why) => {
-                    log::info!("YouTube stays blocked for {}: {why}", original.title);
+                Err(error) => {
+                    log::info!("YouTube stays blocked for {}: {error}", original.title);
+                    if let Ok(mut why) = why.lock() {
+                        *why = Some(error);
+                    }
                     None
                 }
             };
@@ -594,6 +607,22 @@ impl Controller {
     }
 }
 type CopySender = tokio::sync::mpsc::UnboundedSender<(bool, Option<Track>)>;
+/// YouTube retry's last error, for the message when nothing plays.
+type YoutubeError = std::sync::Arc<std::sync::Mutex<Option<String>>>;
+
+/// What the status bar says when no copy of `title` plays. A sign-in wall
+/// with no browser login to offer points at the setting that gets past it.
+fn couldnt_play(title: &str, youtube_error: Option<&str>) -> String {
+    let lower = youtube_error.unwrap_or_default().to_lowercase();
+    let sign_in = lower.contains("sign in") || lower.contains("not a bot");
+    if sign_in && crate::sources::cookies_browser().is_none() {
+        format!("Couldn't play {title}: YouTube asks to sign in. Set Use browser login in Settings")
+    } else if sign_in {
+        format!("Couldn't play {title}: YouTube asks to sign in")
+    } else {
+        format!("Couldn't play {title}")
+    }
+}
 
 /// The copy `find_copy` plays: YouTube's (`true`) as soon as its retry works,
 /// otherwise the first other copy once the retry gave up or `grace` after
@@ -645,7 +674,26 @@ async fn search_copy(
             return None;
         }
     };
-    for found in matches.into_iter().take(3) {
+    let same = matches.into_iter().filter(|found| {
+        let same = crate::sources::same_song(
+            title,
+            artist,
+            duration,
+            &found.title,
+            &found.artist,
+            found.duration_secs,
+        );
+        if !same {
+            log::debug!(
+                "{} fallback: {} by {} is not {title} by {artist}",
+                source.label(),
+                found.title,
+                found.artist
+            );
+        }
+        same
+    });
+    for found in same.take(3) {
         if source != SourceKind::SoundCloud {
             return Some(found);
         }
@@ -681,6 +729,126 @@ mod tests {
             title: title.into(),
             ..Default::default()
         })
+    }
+
+    #[test]
+    fn a_sign_in_wall_points_at_browser_login() {
+        assert_eq!(couldnt_play("Song", None), "Couldn't play Song");
+        assert_eq!(
+            couldnt_play("Song", Some("Video unavailable")),
+            "Couldn't play Song"
+        );
+        let wall = couldnt_play(
+            "Song",
+            Some("ERROR: [youtube] x: Sign in to confirm you’re not a bot"),
+        );
+        assert!(wall.starts_with("Couldn't play Song: YouTube asks to sign in"));
+    }
+
+    /// Real network, real yt-dlp: what the SoundCloud fallback would play for a
+    /// song it has and for songs it does not have. Run with
+    /// `cargo test real_soundcloud_fallback -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn real_soundcloud_fallback_is_the_same_song_or_nothing() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        // (title, artist, duration, Some(whether a copy must be found)). None:
+        // SoundCloud's uploads change, so only the same-song rule is checked.
+        let songs = [
+            (
+                "Never Gonna Give You Up",
+                "Rick Astley",
+                Some(213.0),
+                Some(true),
+            ),
+            // Not a song at all: SoundCloud only has other Rick Astley songs.
+            (
+                "Glass Harbor Lanterns",
+                "Rick Astley",
+                Some(200.0),
+                Some(false),
+            ),
+            ("Bohemian Rhapsody", "Queen", Some(355.0), None),
+            (
+                "All Too Well (10 Minute Version)",
+                "Taylor Swift",
+                Some(613.0),
+                None,
+            ),
+            ("Hello", "Adele", Some(295.0), None),
+            ("Anti-Hero", "Taylor Swift", Some(200.0), None),
+            ("Flowers", "Miley Cyrus", Some(200.0), None),
+        ];
+        for (title, artist, duration, expected) in songs {
+            let loose =
+                crate::sources::match_tracks(SourceKind::SoundCloud, title, artist, duration)
+                    .await
+                    .unwrap_or_default();
+            let strict = search_copy(SourceKind::SoundCloud, title, artist, duration).await;
+            println!(
+                "RESULT {title} by {artist}: 0.12.8 would play {:?}; now {:?}",
+                loose.first().map(|t| format!(
+                    "{} by {} ({:?} s, same song: {})",
+                    t.title,
+                    t.artist,
+                    t.duration_secs,
+                    crate::sources::same_song(
+                        title,
+                        artist,
+                        duration,
+                        &t.title,
+                        &t.artist,
+                        t.duration_secs
+                    )
+                )),
+                strict
+                    .as_ref()
+                    .map(|t| format!("{} by {}", t.title, t.artist)),
+            );
+            if let Some(found) = &strict {
+                assert!(crate::sources::same_song(
+                    title,
+                    artist,
+                    duration,
+                    &found.title,
+                    &found.artist,
+                    found.duration_secs
+                ));
+            }
+            if let Some(expected) = expected {
+                assert_eq!(strict.is_some(), expected, "{title}");
+            }
+        }
+    }
+
+    /// Real yt-dlp: a normal song loads from YouTube, and a song behind
+    /// YouTube's sign-in wall gets every access strategy within
+    /// `YOUTUBE_GRACE` before any other copy may play. Run with
+    /// `cargo test real_youtube -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn real_youtube_plays_and_its_retry_fits_the_grace() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let normal = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        let started = Instant::now();
+        let plays = crate::sources::playable_check(normal).await;
+        println!("RESULT normal song: {plays:?} in {:?}", started.elapsed());
+        assert!(plays.is_ok());
+        let walled = "https://music.youtube.com/watch?v=fJ9rUzIMcZQ";
+        let started = Instant::now();
+        let retry = crate::sources::unblock_youtube(walled).await;
+        let took = started.elapsed();
+        println!(
+            "RESULT sign-in song, browser login {:?}: {retry:?} in {took:?}",
+            crate::sources::cookies_browser()
+        );
+        if let Err(why) = &retry {
+            println!(
+                "RESULT status: {}",
+                couldnt_play("Bohemian Rhapsody", Some(why))
+            );
+        }
+        assert!(took < Controller::YOUTUBE_GRACE, "{took:?}");
     }
 
     #[tokio::test]

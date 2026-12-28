@@ -382,8 +382,16 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
                     "youtube_cookies",
                     "Use browser login",
                     s.youtube_cookies.clone(),
-                    "If YouTube asks to sign in, type your browser: chromium, firefox, brave, chrome",
+                    "Optional. Left empty, Tonal picks your default browser by itself. Or type one: safari, chrome, firefox, brave, edge, chromium, opera, vivaldi, whale",
                     "text",
+                    false,
+                ),
+                (
+                    "fallback_other_sources",
+                    "Play from SoundCloud when YouTube fails",
+                    s.fallback_other_sources.to_string(),
+                    "Only a copy by the same artist with the same title is used.",
+                    "toggle",
                     false,
                 ),
                 (
@@ -652,6 +660,14 @@ mod tests {
         assert_eq!(update.value, "Update");
         assert_eq!(update.hint, "Keeps YouTube and SoundCloud working");
         assert_eq!(update.kind, "action");
+        let fallback = fields
+            .iter()
+            .find(|f| f.key == "fallback_other_sources")
+            .unwrap();
+        assert_eq!(
+            (fallback.value.as_str(), fallback.kind.as_str()),
+            ("true", "toggle")
+        );
         assert!(
             fields
                 .iter()

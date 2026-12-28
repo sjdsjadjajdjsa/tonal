@@ -134,6 +134,11 @@ impl Controller {
                     s.ambient = v;
                 }
             }
+            "fallback_other_sources" => {
+                if let Ok(v) = value.parse() {
+                    s.fallback_other_sources = v;
+                }
+            }
             "festive" => {
                 if let Ok(v) = value.parse() {
                     s.festive = v;

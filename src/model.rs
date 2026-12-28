@@ -264,6 +264,8 @@ pub struct Settings {
     pub scrobble_enabled: bool,
     pub visualizer: bool,
     pub youtube_cookies: String,
+    /// Play a SoundCloud or Audius copy when YouTube fails a song.
+    pub fallback_other_sources: bool,
     pub eq_gains: [f64; 6],
     /// Center frequency of each band, moved by dragging a dot sideways.
     pub eq_freqs: [f64; 6],
@@ -346,6 +348,7 @@ impl Default for Settings {
             scrobble_enabled: false,
             visualizer: true,
             youtube_cookies: String::new(),
+            fallback_other_sources: true,
             eq_gains: [0.0; 6],
             eq_freqs: EQ_BANDS,
             eq_preamp: 0.0,
