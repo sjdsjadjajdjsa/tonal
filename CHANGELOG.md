@@ -2,7 +2,7 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 0.12.9 - 2026-12-28
 
 ### Fixed
 - **Songs no longer play from SoundCloud when YouTube could play them, and never as a different song.** Tonal gives YouTube up to 30 seconds to find a way past a refusal (0.12.8 gave it 3, so SoundCloud nearly always won), and a SoundCloud or Audius copy now plays only when it is by the same artist with the same title. When there is none, Tonal says it couldn't play the song and moves on.
