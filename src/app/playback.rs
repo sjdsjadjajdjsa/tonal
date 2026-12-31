@@ -493,6 +493,9 @@ impl Controller {
                 None => {
                     if this.is_current(key) {
                         let why = why.lock().ok().and_then(|w| w.clone());
+                        if why.as_deref().is_some_and(is_sign_in) {
+                            this.pick_browser(true);
+                        }
                         this.status(couldnt_play(&track.title, why.as_deref()));
                     }
                     this.player.skip_failed(key);
@@ -610,11 +613,15 @@ type CopySender = tokio::sync::mpsc::UnboundedSender<(bool, Option<Track>)>;
 /// YouTube retry's last error, for the message when nothing plays.
 type YoutubeError = std::sync::Arc<std::sync::Mutex<Option<String>>>;
 
+fn is_sign_in(error: &str) -> bool {
+    let lower = error.to_lowercase();
+    lower.contains("sign in") || lower.contains("not a bot")
+}
+
 /// What the status bar says when no copy of `title` plays. A sign-in wall
 /// with no browser login to offer points at the setting that gets past it.
 fn couldnt_play(title: &str, youtube_error: Option<&str>) -> String {
-    let lower = youtube_error.unwrap_or_default().to_lowercase();
-    let sign_in = lower.contains("sign in") || lower.contains("not a bot");
+    let sign_in = youtube_error.is_some_and(is_sign_in);
     if sign_in && crate::sources::cookies_browser().is_none() {
         format!("Couldn't play {title}: YouTube asks to sign in. Set Use browser login in Settings")
     } else if sign_in {

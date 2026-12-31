@@ -511,6 +511,7 @@ pub fn run() -> anyhow::Result<()> {
     // Before anything plays: "has this library played songs?" tells an update from
     // a first launch.
     app.whats_new();
+    app.pick_browser(false);
     // Suggestion cards wait a minute, so opening Tonal isn't met with them.
     let c = app.clone();
     slint::Timer::single_shot(std::time::Duration::from_secs(60), move || {

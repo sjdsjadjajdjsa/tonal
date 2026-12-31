@@ -371,6 +371,49 @@ impl Controller {
         });
     }
 
+    /// Looks again for a browser with a YouTube login (the Settings field only
+    /// overrides it). Runs at start and after a sign-in failure, off the UI
+    /// thread. Safari's file needs Full Disk Access: when that is all that is
+    /// missing, a one-time notice says so, with a button to the right page.
+    pub(super) fn pick_browser(&self, signed_out: bool) {
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let before = crate::sources::current_pick();
+            let pick = crate::sources::repick();
+            if pick != before {
+                this.player.refresh_ytdl_options();
+            }
+            this.refresh_settings();
+            let own = !this.state.lock().settings.youtube_cookies.is_empty();
+            if pick.denied.is_some()
+                && pick.browser.is_none()
+                && !own
+                && (signed_out || pick.denied_default)
+            {
+                this.access_hint();
+            }
+        });
+    }
+
+    fn access_hint(&self) {
+        use super::notices::{Action, Notice, icons};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static SHOWN: AtomicBool = AtomicBool::new(false);
+        if SHOWN.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        self.notify(
+            Notice::new("browser-access", icons::LOCK, "Allow your Safari login")
+                .body("Give Tonal Full Disk Access to use your Safari login, then reopen Tonal. Songs YouTube wants a sign-in for need it.")
+                .primary(
+                    "Open settings",
+                    Action::OpenUrl(
+                        "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
+                    ),
+                ),
+        );
+    }
+
     fn refresh_settings(&self) {
         let settings = self.state.lock().settings.clone();
         self.ui(move |w| models::update(w.get_settings(), models::settings(&settings)));

@@ -1,4 +1,5 @@
 mod audius;
+mod browser;
 pub mod download;
 pub mod local;
 mod pot;
@@ -10,6 +11,8 @@ mod youtube_browse;
 pub mod ytdlp_setup;
 
 use crate::model::{AlbumPage, AlbumRef, ArtistPage, ArtistRef, SourceKind, Track};
+#[allow(unused_imports)]
+pub use browser::{auto_label, cookies_browser, current_pick, repick, set_cookies_browser};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -19,180 +22,6 @@ pub(crate) fn client() -> &'static reqwest::Client {
         .timeout(Duration::from_secs(20))
         .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36")
         .build().expect("HTTP client"))
-}
-
-static COOKIES_BROWSER: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
-
-pub fn set_cookies_browser(browser: &str) {
-    if let Ok(mut value) = COOKIES_BROWSER.write() {
-        *value = browser.trim().to_lowercase();
-    }
-}
-
-/// The browser yt-dlp reads YouTube's login from: the one set in Settings, or
-/// when that is empty, the default browser (or else an installed one) that
-/// yt-dlp can read and that has a cookie store.
-pub fn cookies_browser() -> Option<String> {
-    COOKIES_BROWSER
-        .read()
-        .ok()
-        .map(|v| v.clone())
-        .filter(|v| !v.is_empty())
-        .or_else(|| auto_browser().map(String::from))
-}
-
-/// Browsers `--cookies-from-browser` supports, most common first.
-const COOKIE_BROWSERS: [&str; 9] = [
-    "chrome", "safari", "firefox", "brave", "edge", "chromium", "opera", "vivaldi", "whale",
-];
-
-/// The browser picked when Settings leaves it empty, looked up once.
-fn auto_browser() -> Option<&'static str> {
-    static AUTO: OnceLock<Option<&'static str>> = OnceLock::new();
-    *AUTO.get_or_init(|| {
-        let id = default_browser();
-        let default = id.as_deref().and_then(ytdlp_browser);
-        let picked = default
-            .into_iter()
-            .chain(COOKIE_BROWSERS)
-            .find(|name| has_cookie_store(name));
-        log::info!("Browser login: default browser {id:?}, using {picked:?}");
-        picked
-    })
-}
-
-/// yt-dlp's name for a browser, from its macOS bundle id, Linux desktop file
-/// or Windows ProgId ("com.google.Chrome", "firefox.desktop", "ChromeHTML").
-/// None for browsers yt-dlp cannot read (Helium, Arc, Zen...).
-fn ytdlp_browser(id: &str) -> Option<&'static str> {
-    let id = id.to_lowercase();
-    let table: [(&str, &str); 10] = [
-        ("brave", "brave"),
-        ("chromium", "chromium"),
-        ("chrome", "chrome"),
-        ("firefox", "firefox"),
-        ("safari", "safari"),
-        ("edge", "edge"),
-        ("msedge", "edge"),
-        ("opera", "opera"),
-        ("vivaldi", "vivaldi"),
-        ("whale", "whale"),
-    ];
-    table
-        .into_iter()
-        .find(|(key, _)| id.contains(key))
-        .map(|(_, name)| name)
-}
-
-/// The system's default web browser id, if it can be found.
-fn default_browser() -> Option<String> {
-    #[cfg(target_os = "macos")]
-    {
-        let home = std::env::var_os("HOME")?;
-        let plist = std::path::Path::new(&home).join(
-            "Library/Preferences/com.apple.LaunchServices/com.apple.launchservices.secure.plist",
-        );
-        let output = std::process::Command::new("plutil")
-            .args(["-convert", "json", "-o", "-"])
-            .arg(plist)
-            .output()
-            .ok()?;
-        let json: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
-        json["LSHandlers"].as_array()?.iter().find_map(|h| {
-            (h["LSHandlerURLScheme"] == "https")
-                .then(|| h["LSHandlerRoleAll"].as_str().map(String::from))
-                .flatten()
-        })
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let output = std::process::Command::new("xdg-settings")
-            .args(["get", "default-web-browser"])
-            .output()
-            .ok()?;
-        Some(String::from_utf8_lossy(&output.stdout).trim().to_string()).filter(|s| !s.is_empty())
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let output = std::process::Command::new("reg")
-            .args([
-                "query",
-                r"HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice",
-                "/v",
-                "ProgId",
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .ok()?;
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .find_map(|l| l.split("REG_SZ").nth(1).map(|v| v.trim().to_string()))
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-    None
-}
-
-/// True when `browser`'s cookie store is where yt-dlp looks for it, so asking
-/// it for cookies is not a sure failure.
-fn has_cookie_store(browser: &str) -> bool {
-    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
-        return false;
-    };
-    let home = std::path::Path::new(&home);
-    #[cfg(target_os = "macos")]
-    let dirs: &[&str] = match browser {
-        "chrome" => &["Library/Application Support/Google/Chrome"],
-        "chromium" => &["Library/Application Support/Chromium"],
-        "brave" => &["Library/Application Support/BraveSoftware/Brave-Browser"],
-        "edge" => &["Library/Application Support/Microsoft Edge"],
-        "opera" => &["Library/Application Support/com.operasoftware.Opera"],
-        "vivaldi" => &["Library/Application Support/Vivaldi"],
-        "whale" => &["Library/Application Support/Naver/Whale"],
-        "firefox" => &["Library/Application Support/Firefox/Profiles"],
-        "safari" => &["Library/Containers/com.apple.Safari/Data/Library/Cookies"],
-        _ => &[],
-    };
-    #[cfg(target_os = "linux")]
-    let dirs: &[&str] = match browser {
-        "chrome" => &[".config/google-chrome"],
-        "chromium" => &[".config/chromium", "snap/chromium/common/chromium"],
-        "brave" => &[".config/BraveSoftware/Brave-Browser"],
-        "edge" => &[".config/microsoft-edge"],
-        "opera" => &[".config/opera"],
-        "vivaldi" => &[".config/vivaldi"],
-        "whale" => &[".config/naver-whale"],
-        "firefox" => &[".mozilla/firefox", "snap/firefox/common/.mozilla/firefox"],
-        _ => &[],
-    };
-    #[cfg(windows)]
-    let dirs: &[&str] = match browser {
-        "chrome" => &[r"AppData\Local\Google\Chrome\User Data"],
-        "chromium" => &[r"AppData\Local\Chromium\User Data"],
-        "brave" => &[r"AppData\Local\BraveSoftware\Brave-Browser\User Data"],
-        "edge" => &[r"AppData\Local\Microsoft\Edge\User Data"],
-        "opera" => &[r"AppData\Roaming\Opera Software\Opera Stable"],
-        "vivaldi" => &[r"AppData\Local\Vivaldi\User Data"],
-        "whale" => &[r"AppData\Local\Naver\Naver Whale\User Data"],
-        "firefox" => &[r"AppData\Roaming\Mozilla\Firefox\Profiles"],
-        _ => &[],
-    };
-    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-    let dirs: &[&str] = &[];
-    dirs.iter().any(|dir| {
-        let dir = home.join(dir);
-        if browser == "firefox" || browser == "safari" {
-            // Profiles hold cookies.sqlite; Safari's file needs Full Disk Access.
-            return std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some());
-        }
-        // Chromium family: a profile with a Cookies database.
-        std::fs::read_dir(&dir).is_ok_and(|entries| {
-            entries.flatten().any(|e| {
-                let p = e.path();
-                p.join("Cookies").is_file() || p.join("Network/Cookies").is_file()
-            }) || dir.join("Cookies").is_file()
-        })
-    })
 }
 
 #[cfg(windows)]
@@ -696,6 +525,7 @@ pub fn find_on_path(name: &str) -> Option<std::path::PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use super::browser::ytdlp_browser;
     use super::*;
 
     #[test]

@@ -237,6 +237,12 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
         "What changed in Tonal {}.",
         crate::integrations::update::VERSION
     );
+    let cookie_hint = format!(
+        "{}Left empty, Tonal uses the browser that is signed in to YouTube. Or type one: safari, chrome, firefox, brave, edge, chromium, opera, vivaldi, whale",
+        crate::sources::auto_label()
+            .map(|l| format!("{l}. "))
+            .unwrap_or_default()
+    );
     let dirs = s
         .music_dirs
         .iter()
@@ -382,7 +388,7 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
                     "youtube_cookies",
                     "Use browser login",
                     s.youtube_cookies.clone(),
-                    "Optional. Left empty, Tonal picks your default browser by itself. Or type one: safari, chrome, firefox, brave, edge, chromium, opera, vivaldi, whale",
+                    &cookie_hint,
                     "text",
                     false,
                 ),
