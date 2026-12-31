@@ -2,6 +2,16 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.12.11 - 2026-12-31
+
+### Fixed
+- **"Couldn't play" now says why**: Safari's login needs Full Disk Access, YouTube refused the login, the video is private, unavailable or DRM protected, it timed out, YouTube is limiting your network, and so on.
+- **A new browser login is used first.** Before, a setting Tonal had saved from a time without a login could keep it out of the first song and of mpv until a restart.
+- **Safari set by hand but unreadable now says so** with the Full Disk Access notice, not only in automatic mode.
+
+### Added
+- **Full Disk Access** in Settings on macOS, next to Use browser login: it shows whether Tonal can read Safari's login and opens the right System Settings page.
+
 ## 0.12.10 - 2026-12-31
 
 ### Fixed
