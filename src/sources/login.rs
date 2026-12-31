@@ -348,6 +348,54 @@ fn kill_group(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// A Safari cookie file ("Cookies.binarycookies") with these (domain, name, value)
+/// rows, built the way Safari writes it: for tests, so the real one is never read.
+#[cfg(test)]
+pub fn binary_cookies(rows: &[(&str, &str, &str)]) -> Vec<u8> {
+    let cookie = |domain: &str, name: &str, value: &str| {
+        let strings = [domain, name, "/", value];
+        let mut body = Vec::new();
+        let mut offsets = Vec::new();
+        for s in strings {
+            offsets.push(56u32 + body.len() as u32);
+            body.extend(s.as_bytes());
+            body.push(0);
+        }
+        let mut record = Vec::new();
+        for n in [56 + body.len() as u32, 0, 5, 0] {
+            record.extend(n.to_le_bytes());
+        }
+        for o in &offsets {
+            record.extend(o.to_le_bytes());
+        }
+        record.extend(0u64.to_le_bytes());
+        // Expiry in seconds since 2001, then creation: far in the future.
+        record.extend((4_102_444_800f64 - 978_307_200f64).to_le_bytes());
+        record.extend(0f64.to_le_bytes());
+        record.extend(body);
+        record
+    };
+    let cookies: Vec<Vec<u8>> = rows.iter().map(|(d, n, v)| cookie(d, n, v)).collect();
+    let mut page = 0x0000_0100u32.to_be_bytes().to_vec();
+    page.extend((cookies.len() as u32).to_le_bytes());
+    let mut at = 4 + 4 + 4 * cookies.len() as u32 + 4;
+    for c in &cookies {
+        page.extend(at.to_le_bytes());
+        at += c.len() as u32;
+    }
+    page.extend(0u32.to_le_bytes());
+    for c in &cookies {
+        page.extend(c);
+    }
+    let mut file = b"cook".to_vec();
+    file.extend(1u32.to_be_bytes());
+    file.extend((page.len() as u32).to_be_bytes());
+    file.extend(page);
+    file.extend([0x07, 0x17, 0x20, 0x05]);
+    file.extend([0u8; 8]);
+    file
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +599,35 @@ notgoogle.com\tFALSE\t/\tFALSE\t0\tx\ty\n";
             .filter(|e| e.file_name().to_string_lossy().starts_with("dump-"))
             .count();
         assert_eq!(left, 0);
+    }
+
+    /// Real yt-dlp reading a made-up Safari file (yt-dlp takes a path after
+    /// `safari:`). `cargo test yt_dlp_reads_a_safari -- --ignored`.
+    #[test]
+    #[ignore]
+    fn yt_dlp_reads_a_safari_file_and_keeps_only_youtube_and_google() {
+        let dir = std::env::temp_dir().join(format!("tonal-safari-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Cookies.binarycookies");
+        std::fs::write(
+            &file,
+            binary_cookies(&[
+                (".youtube.com", "LOGIN_INFO", "v1"),
+                (".soundcloud.com", "sc_anonymous_id", "zz"),
+                (".google.com", "SID", "g1"),
+            ]),
+        )
+        .unwrap();
+        let name = format!("safari:{}", file.display());
+        assert_eq!(export_with_ytdlp(&name), Ok(true));
+        let kept = std::fs::read_to_string(master(&name)).unwrap();
+        assert!(
+            kept.contains("LOGIN_INFO\tv1") && kept.contains("\tSID\tg1"),
+            "{kept}"
+        );
+        assert!(!kept.contains("soundcloud"), "{kept}");
+        forget(&name);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Real yt-dlp reading a made-up Firefox profile: no real browser, no

@@ -663,6 +663,26 @@ mod tests {
     }
 
     #[test]
+    fn a_safari_file_with_a_youtube_login_is_seen_without_yt_dlp() {
+        let dir = std::env::temp_dir().join(format!("tonal-test-safari-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("safari.binarycookies");
+        std::fs::write(
+            &file,
+            login::binary_cookies(&[(".youtube.com", "SAPISID", "s")]),
+        )
+        .unwrap();
+        assert_eq!(scan(&file, "safari"), Probe::SignedIn);
+        std::fs::write(
+            &file,
+            login::binary_cookies(&[(".youtube.com", "PREF", "x")]),
+        )
+        .unwrap();
+        assert_eq!(scan(&file, "safari"), Probe::No);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_login_only_in_the_journal_is_seen() {
         let dir = std::env::temp_dir().join(format!("tonal-test-wal-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
