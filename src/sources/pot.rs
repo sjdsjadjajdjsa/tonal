@@ -111,6 +111,25 @@ pub fn current() -> Strategy {
     })
 }
 
+/// The strategy with the browser login in it again.
+fn with_login(mut strategy: Strategy) -> Strategy {
+    strategy.cookies = true;
+    strategy
+}
+
+/// A login became available (or the browser setting changed): use it first. A
+/// saved strategy that worked without the login must not keep it out of the
+/// first load and mpv's config.
+pub fn prefer_login() {
+    let now = current();
+    let next = with_login(now);
+    if next != now {
+        remember(next);
+    } else {
+        write_config();
+    }
+}
+
 fn remember(strategy: Strategy) {
     *CURRENT.lock().unwrap_or_else(|e| e.into_inner()) = Some(strategy);
     let _ = std::fs::create_dir_all(root());
@@ -535,6 +554,17 @@ pub async fn unblock(url: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_login_that_appears_goes_first_even_if_the_saved_strategy_had_none() {
+        let saved = Strategy::decode("clients=0 ipv4=0 cookies=0").unwrap();
+        assert!(!saved.cookies);
+        // Without the fix the saved strategy is tried first, with no login.
+        assert!(!candidates(saved, true)[0].cookies);
+        let first = candidates(with_login(saved), true);
+        assert!(first[0].cookies);
+        assert_eq!(first[0].encode(), "clients=0 ipv4=0 cookies=1");
+    }
+
     use super::*;
 
     #[test]

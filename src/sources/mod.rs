@@ -15,7 +15,8 @@ pub mod ytdlp_setup;
 use crate::model::{AlbumPage, AlbumRef, ArtistPage, ArtistRef, SourceKind, Track};
 #[allow(unused_imports)]
 pub use browser::{
-    auto_label, cookies_browser, repick, run_copy, set_cookies_browser, shared_copy,
+    auto_label, cookies_browser, repick, run_copy, safari_access, safari_blocked,
+    set_cookies_browser, shared_copy,
 };
 use std::sync::OnceLock;
 use std::time::Duration;

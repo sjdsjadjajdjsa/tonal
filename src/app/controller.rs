@@ -237,6 +237,9 @@ impl Controller {
             c if c.starts_with("sleep:") => self.sleep(&c[6..]),
             "save-settings" => self.save_settings(),
             "update-ytdlp" => self.update_ytdlp(),
+            "full-disk-access" => {
+                let _ = open::that_detached(super::settings::FULL_DISK_ACCESS);
+            }
             "update" => self.update_tonal(),
             "autoplay-refresh" => self.refresh_autoplay(),
             c if c.starts_with("about:") => self.about(&c[6..]),

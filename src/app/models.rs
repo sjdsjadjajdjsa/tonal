@@ -243,13 +243,18 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
             .map(|l| format!("{l}. "))
             .unwrap_or_default()
     );
+    let access_hint = match crate::sources::safari_access() {
+        Some(true) => "Tonal can read Safari's login.",
+        Some(false) => "Safari's login can't be read. Allow Tonal here, then reopen it.",
+        None => "Lets Tonal read Safari's login.",
+    };
     let dirs = s
         .music_dirs
         .iter()
         .map(|p| p.to_string_lossy())
         .collect::<Vec<_>>()
         .join(";");
-    let sections: [(&str, Vec<Field>); 8] = [
+    let mut sections: [(&str, Vec<Field>); 8] = [
         (
             "Playback",
             vec![
@@ -607,6 +612,26 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
             ],
         ),
     ];
+    // macOS keeps Safari's login behind Full Disk Access.
+    if cfg!(target_os = "macos")
+        && let Some((_, youtube)) = sections.iter_mut().find(|(header, _)| *header == "YouTube")
+    {
+        let at = youtube
+            .iter()
+            .position(|f| f.0 == "youtube_cookies")
+            .map_or(0, |i| i + 1);
+        youtube.insert(
+            at,
+            (
+                "full-disk-access",
+                "Full Disk Access",
+                "Open settings".into(),
+                access_hint,
+                "action",
+                false,
+            ),
+        );
+    }
     let mut rows = Vec::new();
     for (header, fields) in sections {
         let count = fields.len();
@@ -650,6 +675,21 @@ pub fn strings(values: Vec<String>) -> ModelRc<slint::SharedString> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn full_disk_access_row_sits_beside_browser_login_on_macos_only() {
+        let rows = settings(&Settings::default());
+        let keys: Vec<String> = rows.iter().map(|r| r.key.to_string()).collect();
+        let cookies = keys.iter().position(|k| k == "youtube_cookies").unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(keys[cookies + 1], "full-disk-access");
+            let row = &rows[cookies + 1];
+            assert_eq!(row.kind.as_str(), "action");
+            assert_eq!(row.value.as_str(), "Open settings");
+        } else {
+            assert!(!keys.iter().any(|k| k == "full-disk-access"));
+        }
+    }
+
     use super::*;
     #[test]
     fn formats_times_and_fallback_lyrics() {

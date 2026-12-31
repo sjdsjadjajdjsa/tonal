@@ -452,8 +452,8 @@ impl Controller {
                 .strip_prefix("mpv could not load ")
                 .and_then(|rest| rest.split_once(": "))
             {
-                Some((title, _)) => {
-                    self.status(format!("Couldn't play {title}"));
+                Some((title, why)) => {
+                    self.status(couldnt_play(title, Some(why)));
                 }
                 None => self.status(error),
             },
@@ -621,16 +621,78 @@ fn is_sign_in(error: &str) -> bool {
     lower.contains("sign in") || lower.contains("not a bot")
 }
 
-/// What the status bar says when no copy of `title` plays. A sign-in wall
-/// with no browser login to offer points at the setting that gets past it.
-fn couldnt_play(title: &str, youtube_error: Option<&str>) -> String {
-    let sign_in = youtube_error.is_some_and(is_sign_in);
-    if sign_in && crate::sources::cookies_browser().is_none() {
-        format!("Couldn't play {title}: YouTube asks to sign in. Set Use browser login in Settings")
-    } else if sign_in {
-        format!("Couldn't play {title}: YouTube asks to sign in")
+/// A short plain reason for a failure, from yt-dlp's or mpv's message. Only a
+/// fixed phrase is ever shown: never the message itself, which can hold
+/// links, cookie names or other detail.
+fn why_failed(error: &str) -> Option<&'static str> {
+    let l = error.to_lowercase();
+    if l.contains("drm") {
+        Some("it is DRM protected")
+    } else if l.contains("private video") {
+        Some("the video is private")
+    } else if l.contains("video unavailable")
+        || l.contains("this video is not available")
+        || l.contains("has been removed")
+    {
+        Some("the video is unavailable")
+    } else if l.contains("confirm your age") || l.contains("age-restricted") {
+        Some("it is age-restricted")
+    } else if l.contains("429") || l.contains("too many requests") {
+        Some("YouTube is limiting this network, try again later")
+    } else if l.contains("timed out") || l.contains("timeout") {
+        Some("it timed out")
+    } else if l.contains("403") || l.contains("forbidden") {
+        Some("YouTube refused the stream")
     } else {
-        format!("Couldn't play {title}")
+        None
+    }
+}
+
+/// What the status bar says when no copy of `title` plays: the reason when it
+/// is known, never just "Couldn't play". A login that can't be read comes
+/// first, whatever failed after it.
+fn couldnt_play(title: &str, error: Option<&str>) -> String {
+    explain(
+        title,
+        error,
+        crate::sources::safari_blocked(),
+        crate::sources::cookies_browser(),
+    )
+}
+
+fn explain(
+    title: &str,
+    error: Option<&str>,
+    safari_blocked: bool,
+    browser: Option<String>,
+) -> String {
+    let error = error.unwrap_or_default();
+    let video = why_failed(error).filter(|why| {
+        why.contains("DRM") || why.contains("private") || why.contains("unavailable")
+    });
+    if safari_blocked && video.is_none() {
+        return format!(
+            "Couldn't play {title}: Safari's login can't be read. Give Tonal Full Disk Access in Settings"
+        );
+    }
+    // The video itself being gone or protected is the answer, even when the
+    // message also says "sign in" (as a private video does).
+    if let Some(why) = video {
+        return format!("Couldn't play {title}: {why}");
+    }
+    if is_sign_in(error) {
+        return match browser {
+            None => format!(
+                "Couldn't play {title}: YouTube asks to sign in. Set Use browser login in Settings"
+            ),
+            Some(_) => format!(
+                "Couldn't play {title}: YouTube asks to sign in and refused the browser login"
+            ),
+        };
+    }
+    match why_failed(error) {
+        Some(why) => format!("Couldn't play {title}: {why}"),
+        None => format!("Couldn't play {title}"),
     }
 }
 
@@ -743,16 +805,62 @@ mod tests {
 
     #[test]
     fn a_sign_in_wall_points_at_browser_login() {
-        assert_eq!(couldnt_play("Song", None), "Couldn't play Song");
+        let wall = "ERROR: [youtube] x: Sign in to confirm you’re not a bot";
         assert_eq!(
-            couldnt_play("Song", Some("Video unavailable")),
-            "Couldn't play Song"
+            explain("Song", Some(wall), false, None),
+            "Couldn't play Song: YouTube asks to sign in. Set Use browser login in Settings"
         );
-        let wall = couldnt_play(
-            "Song",
-            Some("ERROR: [youtube] x: Sign in to confirm you’re not a bot"),
+        let refused = explain("Song", Some(wall), false, Some("chrome".into()));
+        assert!(refused.starts_with("Couldn't play Song: YouTube asks to sign in"));
+        assert!(refused.contains("refused the browser login"));
+    }
+
+    #[test]
+    fn a_failure_always_says_why_when_it_is_known() {
+        let plain = |e: &str| explain("Song", Some(e), false, None);
+        assert_eq!(explain("Song", None, false, None), "Couldn't play Song");
+        assert_eq!(
+            plain("ERROR: Video unavailable. This video is not available"),
+            "Couldn't play Song: the video is unavailable"
         );
-        assert!(wall.starts_with("Couldn't play Song: YouTube asks to sign in"));
+        assert_eq!(
+            plain("Private video. Sign in"),
+            "Couldn't play Song: the video is private"
+        );
+        assert_eq!(
+            plain("This video is DRM protected"),
+            "Couldn't play Song: it is DRM protected"
+        );
+        assert_eq!(
+            plain("yt-dlp timed out"),
+            "Couldn't play Song: it timed out"
+        );
+        assert_eq!(
+            plain("HTTP Error 403: Forbidden"),
+            "Couldn't play Song: YouTube refused the stream"
+        );
+        assert!(plain("HTTP Error 429: Too Many Requests").contains("limiting this network"));
+        // Nothing of the message itself, such as cookie names or links, is shown.
+        let leaky = plain("LOGIN_INFO=secret https://x.test/?sig=abc 403");
+        assert!(
+            !leaky.contains("secret") && !leaky.contains("https"),
+            "{leaky}"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_safari_login_is_not_hidden_by_a_later_error() {
+        let text = |e: &str| explain("Song", Some(e), true, Some("safari".into()));
+        for error in [
+            "Sign in to confirm you’re not a bot",
+            "yt-dlp timed out",
+            "HTTP Error 403",
+        ] {
+            assert!(text(error).contains("Full Disk Access"), "{error}");
+        }
+        assert!(explain("Song", None, true, None).contains("Full Disk Access"));
+        // The video itself being gone is still the truth.
+        assert!(text("Video unavailable").contains("unavailable"));
     }
 
     /// Real network, real yt-dlp: what the SoundCloud fallback would play for a

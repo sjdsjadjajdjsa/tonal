@@ -1,6 +1,10 @@
 use super::{controller::Controller, models};
 use slint::ComponentHandle;
 
+/// macOS: System Settings, Privacy & Security, Full Disk Access.
+pub(super) const FULL_DISK_ACCESS: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+
 impl Controller {
     pub fn setting(&self, key: &str, value: &str) {
         self.apply_setting(key, value);
@@ -389,11 +393,17 @@ impl Controller {
             this.player.refresh_ytdl_options();
             this.refresh_settings();
             let own = !this.state.lock().settings.youtube_cookies.is_empty();
-            if pick.denied.is_some()
-                && pick.browser.is_none()
-                && !own
-                && (signed_out || pick.denied_default)
-            {
+            // Safari set by hand and unreadable: said at once. In automatic mode
+            // only when nothing else works and Safari is the default or YouTube
+            // asked for a sign-in.
+            let wanted = if own {
+                crate::sources::safari_blocked()
+            } else {
+                pick.denied.is_some()
+                    && pick.browser.is_none()
+                    && (signed_out || pick.denied_default)
+            };
+            if wanted {
                 this.access_hint();
             }
         });
@@ -411,9 +421,7 @@ impl Controller {
                 .body("Give Tonal Full Disk Access to use your Safari login, then reopen Tonal. Songs YouTube wants a sign-in for need it.")
                 .primary(
                     "Open settings",
-                    Action::OpenUrl(
-                        "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
-                    ),
+                    Action::OpenUrl(FULL_DISK_ACCESS),
                 ),
         );
     }

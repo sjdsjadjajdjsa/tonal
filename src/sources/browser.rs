@@ -46,6 +46,24 @@ fn clear_failure(name: &str) {
     }
 }
 
+/// Browsers whose login was found this run, so the login is preferred once.
+static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn login_ready(name: &str) {
+    let first = SEEN.lock().is_ok_and(|mut seen| {
+        let new = !seen.iter().any(|n| n == name);
+        if new {
+            seen.push(name.to_string());
+        }
+        new
+    });
+    if first {
+        super::pot::prefer_login();
+    } else {
+        let _ = super::pot::write_config();
+    }
+}
+
 /// Browsers whose cookies are encrypted with a Keychain (or similar) key: a
 /// failed read of one of these may be a refused prompt.
 fn uses_keychain(name: &str) -> bool {
@@ -81,6 +99,9 @@ pub fn set_cookies_browser(browser: &str) -> bool {
     }
     login::remove_shared();
     clear_failure(&browser);
+    if let Ok(mut seen) = SEEN.lock() {
+        seen.retain(|n| *n != browser);
+    }
     refresh_in_background(&browser);
     true
 }
@@ -154,6 +175,34 @@ pub enum Probe {
     Denied,
 }
 
+/// Whether macOS lets Tonal open Safari's cookie file: None until looked at
+/// (and always None off macOS).
+static SAFARI: Mutex<Option<bool>> = Mutex::new(None);
+
+/// True when Safari's login can be read; None when not known (or not macOS).
+pub fn safari_access() -> Option<bool> {
+    SAFARI.lock().ok().and_then(|s| *s)
+}
+
+/// Looks at Safari's files only (no Keychain, no prompt).
+fn refresh_safari() {
+    let state = if cfg!(target_os = "macos") {
+        Some(prefilter("safari") != Probe::Denied)
+    } else {
+        None
+    };
+    if let Ok(mut s) = SAFARI.lock() {
+        *s = state;
+    }
+}
+
+/// True when the login Tonal would use is Safari's and macOS refuses to open it.
+pub fn safari_blocked() -> bool {
+    let set = setting();
+    safari_access() == Some(false)
+        && (set == "safari" || (set.is_empty() && cookies_browser().is_none()))
+}
+
 /// The pick made so far; None until the first one finishes.
 pub fn last_pick() -> Option<Pick> {
     PICK.read().ok().and_then(|p| *p)
@@ -166,8 +215,14 @@ pub fn repick(fresh: bool) -> Pick {
     let _gate = gate();
     login::sweep();
     let set = setting();
+    refresh_safari();
     if !set.is_empty() {
-        ensure(&set, fresh);
+        // Safari that macOS won't open is no use to read, and is said so.
+        if set == "safari" && safari_access() == Some(false) {
+            login::forget(&set);
+        } else {
+            ensure(&set, fresh);
+        }
         login::sweep_masters(all_browsers(), Some(&set));
         return last_pick().unwrap_or_default();
     }
@@ -256,15 +311,19 @@ fn ensure_with(name: &str, force: bool, export: &dyn Fn(&str) -> Result<bool, St
         && !login::stale(name)
         && let Some(file) = login::master_file(name)
     {
-        return std::fs::read_to_string(file).is_ok_and(|t| login::has_login(&t));
+        let signed_in = std::fs::read_to_string(file).is_ok_and(|t| login::has_login(&t));
+        if signed_in {
+            login_ready(name);
+        }
+        return signed_in;
     }
     if failed(name) {
         return false;
     }
     match export(name) {
         Ok(true) => {
-            // mpv's copy follows the new login.
-            let _ = super::pot::write_config();
+            // mpv's copy follows the new login, and the login goes first.
+            login_ready(name);
             true
         }
         Ok(false) => {
