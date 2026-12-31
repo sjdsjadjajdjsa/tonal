@@ -68,7 +68,7 @@ async fn remove_stale_temps(dir: &Path) {
 }
 
 fn download_command(url: &str, dir: &Path, temp: &Path, artwork: bool) -> Command {
-    let mut child = super::ytdlp();
+    let mut child = super::ytdlp_for(url);
     child.args(["-x", "--audio-format", "opus", "--embed-metadata"]);
     if artwork {
         child.arg("--embed-thumbnail");

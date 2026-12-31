@@ -337,7 +337,7 @@ pub(super) async fn search(query: &str, limit: usize) -> Result<Vec<Track>> {
 async fn fallback(query: &str, limit: usize) -> Result<Vec<Track>> {
     let output = tokio::time::timeout(
         Duration::from_secs(20),
-        super::ytdlp()
+        super::ytdlp_youtube()
             .arg("--flat-playlist")
             .arg("-J")
             .arg(format!("ytsearch{}:{query}", limit.min(100)))

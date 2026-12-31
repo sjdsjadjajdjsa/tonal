@@ -488,14 +488,17 @@ impl Controller {
         let this = self.clone();
         tokio::spawn(async move {
             let why = std::sync::Arc::new(std::sync::Mutex::new(None));
-            match this.find_copy(&track, &why).await {
+            let copy = this.find_copy(&track, &why).await;
+            let why = why.lock().ok().and_then(|w| w.clone());
+            // YouTube wanted a sign-in, whatever else played instead: look for
+            // a login that works now.
+            if why.as_deref().is_some_and(is_sign_in) {
+                this.pick_browser(true);
+            }
+            match copy {
                 Some(found) => this.apply_fallback(key, &track, found),
                 None => {
                     if this.is_current(key) {
-                        let why = why.lock().ok().and_then(|w| w.clone());
-                        if why.as_deref().is_some_and(is_sign_in) {
-                            this.pick_browser(true);
-                        }
                         this.status(couldnt_play(&track.title, why.as_deref()));
                     }
                     this.player.skip_failed(key);

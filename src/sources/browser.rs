@@ -1,72 +1,92 @@
-//! Which browser's YouTube login yt-dlp reads. Settings wins; left empty, Tonal
-//! picks the default browser, then any other one, whose cookie store really
-//! holds a signed-in YouTube session.
+//! Which browser's YouTube login Tonal uses. Settings wins and switches the
+//! automatic probe off. Left empty, Tonal picks the default browser, then any
+//! other one, whose login really works: the browser is read (by yt-dlp, or by
+//! Tonal itself for Chromium browsers yt-dlp has no name for, see chromium.rs)
+//! into a private file holding only the YouTube and Google cookies (login.rs).
 //!
-//! Chromium browsers yt-dlp has no name for (Helium, Arc...) are skipped on
-//! purpose: `chromium:<profile path>` reads their cookie file, but yt-dlp
-//! decrypts it with the "Chromium Safe Storage" Keychain entry, and those
-//! browsers keep their key under their own name (Helium: "Helium Storage Key"),
-//! so every cookie stays undecryptable ("Extracted 0 cookies, 346 could not be
-//! decrypted"). Safari's file is readable only by a process with Full Disk
-//! Access; yt-dlp inherits that from Tonal, which is what has to be granted.
+//! Probing and exporting happen in the background, one at a time, so at most
+//! one Keychain prompt is ever open. Playback only reads what was found: it
+//! never probes and never waits.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Mutex, MutexGuard, RwLock};
+
+use super::{chromium, login};
 
 static SETTING: RwLock<String> = RwLock::new(String::new());
+static PICK: RwLock<Option<Pick>> = RwLock::new(None);
+/// Held by every probe and export: one at a time, so one Keychain prompt at most.
+static GATE: Mutex<()> = Mutex::new(());
+/// The last background refresh tried, so a browser that fails is not retried in a loop.
+static LAST_TRY: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
 
+fn gate() -> MutexGuard<'static, ()> {
+    GATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn setting() -> String {
+    SETTING.read().map(|v| v.clone()).unwrap_or_default()
+}
+
+/// Sets the browser from Settings. A browser typed there is read at once, in
+/// the background.
 pub fn set_cookies_browser(browser: &str) {
     let browser = browser.trim().to_lowercase();
     if let Ok(mut value) = SETTING.write() {
         *value = browser.clone();
     }
+    if let Ok(mut last) = LAST_TRY.lock() {
+        *last = None;
+    }
     refresh_in_background(&browser);
 }
 
-/// A browser yt-dlp can't read is read by Tonal into a cookie file: makes or
-/// renews it off the calling thread when it is missing or a day old.
-fn refresh_in_background(browser: &str) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    if super::chromium::family(browser).is_none()
-        || !super::chromium::stale(browser)
-        || BUSY.swap(true, Ordering::SeqCst)
-    {
-        return;
-    }
-    let browser = browser.to_string();
-    std::thread::spawn(move || {
-        super::chromium::signed_in(&browser, true);
-        BUSY.store(false, Ordering::SeqCst);
-    });
+/// The browser the login comes from: the one set in Settings, else the one the
+/// automatic pick found. Never probes.
+pub fn cookies_browser() -> Option<String> {
+    Some(setting())
+        .filter(|v| !v.is_empty())
+        .or_else(|| last_pick().and_then(|p| p.browser).map(String::from))
 }
 
-/// The yt-dlp arguments that hand it the browser login: its own reader for
-/// browsers it knows, else the cookie file Tonal wrote from the browser.
-pub fn cookie_args() -> Vec<String> {
+/// The yt-dlp arguments that hand it the login: a copy of Tonal's own file with
+/// only the YouTube and Google cookies. `shared` is the copy mpv's config
+/// points at; otherwise each run gets its own, which yt-dlp may rewrite.
+pub fn cookie_args(shared: bool) -> Vec<String> {
     let Some(browser) = cookies_browser() else {
         return Vec::new();
     };
-    if super::chromium::family(&browser).is_none() {
-        return vec!["--cookies-from-browser".into(), browser];
-    }
     refresh_in_background(&browser);
-    match super::chromium::cookie_file(&browser) {
+    match login::private_copy(&browser, shared) {
         Some(path) => vec!["--cookies".into(), path.display().to_string()],
         None => Vec::new(),
     }
 }
 
-/// The browser yt-dlp reads YouTube's login from: the one set in Settings, or
-/// when that is empty, the automatic pick.
-pub fn cookies_browser() -> Option<String> {
-    SETTING
-        .read()
-        .ok()
-        .map(|v| v.clone())
-        .filter(|v| !v.is_empty())
-        .or_else(|| current_pick().browser.map(String::from))
+/// Renews the browser's file when it is missing or a day old, off the calling
+/// thread and at most once every ten minutes.
+fn refresh_in_background(browser: &str) {
+    if browser.is_empty() || !login::stale(browser) {
+        return;
+    }
+    {
+        let Ok(mut last) = LAST_TRY.lock() else {
+            return;
+        };
+        let recent = last.as_ref().is_some_and(|(name, at)| {
+            name == browser && at.elapsed() < std::time::Duration::from_secs(600)
+        });
+        if recent {
+            return;
+        }
+        *last = Some((browser.to_string(), std::time::Instant::now()));
+    }
+    let browser = browser.to_string();
+    std::thread::spawn(move || {
+        let _gate = gate();
+        ensure(&browser, false);
+    });
 }
 
 /// Browsers `--cookies-from-browser` supports, most common first.
@@ -77,9 +97,9 @@ const COOKIE_BROWSERS: [&str; 9] = [
 /// What the automatic pick found.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Pick {
-    /// A browser with a signed-in YouTube session yt-dlp can read.
+    /// A browser with a signed-in YouTube session Tonal can read.
     pub browser: Option<&'static str>,
-    /// The first browser whose cookie file macOS refuses to open (Full Disk Access).
+    /// Safari, when macOS refuses to let Tonal open its cookie file (Full Disk Access).
     pub denied: Option<&'static str>,
     /// That browser is also the default one.
     pub denied_default: bool,
@@ -93,34 +113,43 @@ pub enum Probe {
     Denied,
 }
 
-static PICK: RwLock<Option<Pick>> = RwLock::new(None);
-
-/// The automatic pick, looked up the first time and kept until `repick`.
-pub fn current_pick() -> Pick {
-    if let Some(pick) = PICK.read().ok().and_then(|p| *p) {
-        return pick;
-    }
-    repick(false)
+/// The pick made so far; None until the first one finishes.
+pub fn last_pick() -> Option<Pick> {
+    PICK.read().ok().and_then(|p| *p)
 }
 
-/// Looks again, e.g. after a sign-in failure or a new login in a browser;
-/// `fresh` also reads the browsers Tonal exports itself anew.
+/// Looks for a browser with a working login, and renews the files. `fresh`
+/// (after a sign-in failure) reads again even when a file is recent. With a
+/// browser set in Settings there is no probing: only that browser is renewed.
 pub fn repick(fresh: bool) -> Pick {
+    let _gate = gate();
+    login::sweep();
+    let set = setting();
+    if !set.is_empty() {
+        ensure(&set, fresh);
+        login::sweep_masters(Some(&set));
+        return last_pick().unwrap_or_default();
+    }
     let id = default_browser();
     let default = id
         .as_deref()
-        .and_then(|id| ytdlp_browser(id).or_else(|| super::chromium::family_for_id(id)));
+        .and_then(|id| ytdlp_browser(id).or_else(|| chromium::family_for_id(id)));
     let pick = pick(default, |name| probe(name, fresh));
     log::info!("Browser login: default browser {id:?}, picked {pick:?}");
     if let Ok(mut slot) = PICK.write() {
         *slot = Some(pick);
     }
+    login::sweep_masters(pick.browser);
     pick
 }
 
 /// "Auto: Safari" for Settings, once the pick has been made (never looks itself).
+/// None when a browser is set there.
 pub fn auto_label() -> Option<String> {
-    let pick = PICK.read().ok().and_then(|p| *p)?;
+    if !setting().is_empty() {
+        return None;
+    }
+    let pick = last_pick()?;
     Some(match (pick.browser, pick.denied) {
         (Some(name), _) => format!("Auto: {}", title(name)),
         (None, Some(name)) => format!("Auto: none, {} needs Full Disk Access", title(name)),
@@ -141,9 +170,7 @@ fn title(name: &str) -> String {
 fn pick(default: Option<&'static str>, probe: impl Fn(&str) -> Probe) -> Pick {
     let mut result = Pick::default();
     let mut seen: Vec<&str> = Vec::new();
-    let rest = COOKIE_BROWSERS
-        .into_iter()
-        .chain(super::chromium::FAMILIES.iter().map(|f| f.name));
+    let rest = COOKIE_BROWSERS.into_iter().chain(chromium::names());
     for name in default.into_iter().chain(rest) {
         if seen.contains(&name) {
             continue;
@@ -162,6 +189,58 @@ fn pick(default: Option<&'static str>, probe: impl Fn(&str) -> Probe) -> Pick {
         }
     }
     result
+}
+
+/// Makes sure `name`'s file is current and holds a YouTube sign-in. Needs the
+/// gate. Renews it when it is a day old or `force`d; on any failure the file is
+/// removed and the browser counts as signed out. Never panics, never waits
+/// past a minute.
+fn ensure(name: &str, force: bool) -> bool {
+    if !force
+        && !login::stale(name)
+        && let Some(file) = login::master_file(name)
+    {
+        return std::fs::read_to_string(file).is_ok_and(|t| login::has_login(&t));
+    }
+    let exported = if chromium::is_family(name) {
+        chromium::export(name)
+    } else {
+        login::export_with_ytdlp(name)
+    };
+    match exported {
+        Ok(signed_in) => {
+            if signed_in {
+                // mpv's copy follows the new login.
+                let _ = super::pot::write_config();
+            }
+            signed_in
+        }
+        Err(why) => {
+            log::info!("Browser login: {name} skipped: {why}");
+            login::forget(name);
+            false
+        }
+    }
+}
+
+fn probe(name: &str, fresh: bool) -> Probe {
+    if chromium::is_family(name) {
+        return if ensure(name, fresh) {
+            Probe::SignedIn
+        } else {
+            Probe::No
+        };
+    }
+    let found = prefilter(name);
+    if found != Probe::SignedIn {
+        login::forget(name);
+        return found;
+    }
+    if ensure(name, fresh) {
+        Probe::SignedIn
+    } else {
+        Probe::No
+    }
 }
 
 /// yt-dlp's name for a browser, from its macOS bundle id, Linux desktop file
@@ -236,20 +315,16 @@ fn default_browser() -> Option<String> {
     None
 }
 
-fn probe(browser: &str, fresh: bool) -> Probe {
-    if super::chromium::family(browser).is_some() {
-        return if super::chromium::signed_in(browser, fresh) {
-            Probe::SignedIn
-        } else {
-            Probe::No
-        };
-    }
+/// A quick look at a browser's cookie files for YouTube's login cookie names:
+/// whether it is worth asking yt-dlp to read the browser. Only Safari on macOS
+/// can come back Denied (Full Disk Access).
+fn prefilter(browser: &str) -> Probe {
     let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
         return Probe::No;
     };
     let mut denied = false;
     for file in cookie_files(browser, Path::new(&home)) {
-        match scan(&file) {
+        match scan(&file, browser) {
             Probe::SignedIn => return Probe::SignedIn,
             Probe::Denied => denied = true,
             Probe::No => {}
@@ -258,22 +333,25 @@ fn probe(browser: &str, fresh: bool) -> Probe {
     if denied { Probe::Denied } else { Probe::No }
 }
 
-/// Opens one cookie file and looks for YouTube's sign-in cookies by name. Names
-/// are stored in the clear even where values are encrypted.
-fn scan(file: &Path) -> Probe {
-    let mut open = match std::fs::File::open(file) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Probe::Denied,
-        Err(_) => return Probe::No,
-    };
+/// Opens a cookie file (and its journal, where a fresh login may still sit).
+fn scan(file: &Path, browser: &str) -> Probe {
+    let mut wal = file.as_os_str().to_owned();
+    wal.push("-wal");
     let mut bytes = Vec::new();
-    if open
-        .by_ref()
-        .take(64 << 20)
-        .read_to_end(&mut bytes)
-        .is_err()
-    {
-        return Probe::No;
+    for path in [file, Path::new(&wal)] {
+        match std::fs::File::open(path) {
+            Ok(f) => {
+                let _ = f.take(64 << 20).read_to_end(&mut bytes);
+            }
+            Err(e)
+                if e.kind() == std::io::ErrorKind::PermissionDenied
+                    && cfg!(target_os = "macos")
+                    && browser == "safari" =>
+            {
+                return Probe::Denied;
+            }
+            Err(_) => {}
+        }
     }
     signed_in(&bytes)
 }
@@ -365,14 +443,13 @@ fn cookie_files(browser: &str, home: &Path) -> Vec<PathBuf> {
 mod tests {
     use super::*;
 
-    fn only(
-        signed: &'static [&'static str],
-        denied: &'static [&'static str],
-    ) -> impl Fn(&str) -> Probe {
+    fn only(signed: &[&str], denied: &[&str]) -> impl Fn(&str) -> Probe {
+        let signed: Vec<String> = signed.iter().map(|s| s.to_string()).collect();
+        let denied: Vec<String> = denied.iter().map(|s| s.to_string()).collect();
         move |name| {
-            if signed.contains(&name) {
+            if signed.iter().any(|s| s == name) {
                 Probe::SignedIn
-            } else if denied.contains(&name) {
+            } else if denied.iter().any(|s| s == name) {
                 Probe::Denied
             } else {
                 Probe::No
@@ -431,10 +508,22 @@ mod tests {
             calls.set(calls.get() + 1);
             Probe::No
         });
-        assert_eq!(
-            calls.get(),
-            COOKIE_BROWSERS.len() + crate::sources::chromium::FAMILIES.len()
-        );
+        assert_eq!(calls.get(), COOKIE_BROWSERS.len() + chromium::names().len());
+    }
+
+    #[test]
+    fn a_chromium_browser_yt_dlp_cannot_name_is_tried_after_the_named_ones() {
+        if let Some(name) = chromium::names().first().copied() {
+            assert_eq!(pick(None, only(&[name], &[])).browser, Some(name));
+            assert_eq!(
+                pick(Some(name), only(&[name, "chrome"], &[])).browser,
+                Some(name)
+            );
+            assert_eq!(
+                pick(None, only(&[name, "chrome"], &[])).browser,
+                Some("chrome")
+            );
+        }
     }
 
     #[test]
@@ -447,7 +536,21 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_not_a_permission_problem() {
-        assert_eq!(scan(Path::new("/no/such/tonal/cookie/file")), Probe::No);
+        assert_eq!(
+            scan(Path::new("/no/such/tonal/cookie/file"), "safari"),
+            Probe::No
+        );
+    }
+
+    #[test]
+    fn a_login_only_in_the_journal_is_seen() {
+        let dir = std::env::temp_dir().join(format!("tonal-test-wal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("jar");
+        std::fs::write(&file, b"nothing here").unwrap();
+        std::fs::write(dir.join("jar-wal"), b"youtube.com SAPISID").unwrap();
+        assert_eq!(scan(&file, "firefox"), Probe::SignedIn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -457,29 +560,6 @@ mod tests {
         assert_eq!(ytdlp_browser("firefox.desktop"), Some("firefox"));
         assert_eq!(ytdlp_browser("MSEdgeHTM"), Some("edge"));
         assert_eq!(ytdlp_browser("net.imput.helium"), None);
-    }
-
-    /// This machine's real pick: `cargo test real_pick -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn real_pick_on_this_machine() {
-        let home = std::env::var_os("HOME").unwrap();
-        for name in COOKIE_BROWSERS {
-            println!("RESULT probe {name}: {:?}", probe(name, false));
-            println!(
-                "RESULT files {name}: {}",
-                cookie_files(name, Path::new(&home)).len()
-            );
-        }
-        for f in crate::sources::chromium::FAMILIES {
-            println!(
-                "RESULT export {}: {:?}",
-                f.name,
-                crate::sources::chromium::try_export(f, f.name)
-            );
-        }
-        println!("RESULT default {:?}", default_browser());
-        println!("RESULT pick {:?} label {:?}", repick(false), auto_label());
     }
 
     #[test]

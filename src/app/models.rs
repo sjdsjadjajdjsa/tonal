@@ -238,7 +238,7 @@ pub fn settings(s: &Settings) -> Vec<SettingRow> {
         crate::integrations::update::VERSION
     );
     let cookie_hint = format!(
-        "{}Left empty, Tonal uses the browser that is signed in to YouTube. Or type one: safari, chrome, firefox, brave, edge, chromium, opera, vivaldi, whale",
+        "{}Left empty, Tonal uses the default browser, or another one, that is signed in to YouTube. Or type one: safari, chrome, firefox, brave, edge, chromium, opera, vivaldi, whale, helium, arc, dia",
         crate::sources::auto_label()
             .map(|l| format!("{l}. "))
             .unwrap_or_default()

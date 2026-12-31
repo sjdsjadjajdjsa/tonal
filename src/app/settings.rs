@@ -375,14 +375,16 @@ impl Controller {
     /// overrides it). Runs at start and after a sign-in failure, off the UI
     /// thread. Safari's file needs Full Disk Access: when that is all that is
     /// missing, a one-time notice says so, with a button to the right page.
+    /// Looks again for a browser with a working YouTube login (a browser set in
+    /// Settings turns the probing off), then tells mpv. Runs at start and after
+    /// a sign-in failure, in the background. Safari's file needs Full Disk
+    /// Access: when that is all that is missing, a one-time notice says so.
     pub(super) fn pick_browser(&self, signed_out: bool) {
         let this = self.clone();
         tokio::task::spawn_blocking(move || {
-            let before = crate::sources::current_pick();
             let pick = crate::sources::repick(signed_out);
-            if pick != before {
-                this.player.refresh_ytdl_options();
-            }
+            crate::sources::refresh_config();
+            this.player.refresh_ytdl_options();
             this.refresh_settings();
             let own = !this.state.lock().settings.youtube_cookies.is_empty();
             if pick.denied.is_some()

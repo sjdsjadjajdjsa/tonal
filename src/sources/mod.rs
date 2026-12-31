@@ -3,6 +3,7 @@ mod browser;
 mod chromium;
 pub mod download;
 pub mod local;
+mod login;
 mod pot;
 pub mod same_song;
 mod soundcloud;
@@ -13,9 +14,7 @@ pub mod ytdlp_setup;
 
 use crate::model::{AlbumPage, AlbumRef, ArtistPage, ArtistRef, SourceKind, Track};
 #[allow(unused_imports)]
-pub use browser::{
-    auto_label, cookie_args, cookies_browser, current_pick, repick, set_cookies_browser,
-};
+pub use browser::{auto_label, cookie_args, cookies_browser, repick, set_cookies_browser};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -30,14 +29,50 @@ pub(crate) fn client() -> &'static reqwest::Client {
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// yt-dlp with browser cookies, a JavaScript runtime and the YouTube access
-/// strategy that last worked (PO token provider, player clients, IPv4).
+/// yt-dlp with a JavaScript runtime and the YouTube access strategy that last
+/// worked (PO token provider, player clients, IPv4), and no login: for
+/// everything that is not YouTube.
 pub(crate) fn ytdlp() -> tokio::process::Command {
+    ytdlp_with(pot::Login::None)
+}
+
+/// Like `ytdlp()`, with the browser login (YouTube and Google cookies only).
+pub(crate) fn ytdlp_youtube() -> tokio::process::Command {
+    ytdlp_with(pot::Login::Run)
+}
+
+/// `ytdlp()`, with the login when `url` is a YouTube page or a search of it.
+pub(crate) fn ytdlp_for(url: &str) -> tokio::process::Command {
+    if is_youtube(url) {
+        ytdlp_youtube()
+    } else {
+        ytdlp()
+    }
+}
+
+fn is_youtube(target: &str) -> bool {
+    if target.starts_with("ytsearch") {
+        return true;
+    }
+    url::Url::parse(target)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_lowercase))
+        .is_some_and(|host| {
+            host == "youtu.be" || host == "youtube.com" || host.ends_with(".youtube.com")
+        })
+}
+
+/// Rewrites the yt-dlp config mpv reads (and mpv's copy of the login).
+pub fn refresh_config() {
+    let _ = pot::write_config();
+}
+
+fn ytdlp_with(login: pot::Login) -> tokio::process::Command {
     let mut command = tokio::process::Command::new("yt-dlp");
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     pot::prepare();
-    command.args(pot::args(pot::current()));
+    command.args(pot::args(pot::current(), login));
     if let Some(runtime) = js_runtime() {
         command.args(["--js-runtimes", runtime]);
     }
@@ -53,11 +88,8 @@ pub fn ytdl_raw_options() -> String {
     match pot::write_config() {
         Some(path) => options.push(format!("config-locations={}", path.display())),
         None => {
-            if let [flag, value] = cookie_args().as_slice() {
-                match flag.as_str() {
-                    "--cookies" => options.push(format!("cookies={value}")),
-                    _ => options.push(format!("cookies-from-browser={value}")),
-                }
+            if let [_, file] = cookie_args(true).as_slice() {
+                options.push(format!("cookies={file}"));
             }
         }
     }
@@ -113,7 +145,7 @@ pub(crate) async fn stream_plays(json: &[u8], ipv4: bool) -> Result<(), String> 
 /// Asks yt-dlp whether `url` would play, without downloading it. Returns
 /// yt-dlp's error line when it would not.
 pub async fn playable_check(url: &str) -> Result<(), String> {
-    let mut command = ytdlp();
+    let mut command = ytdlp_for(url);
     command
         .args(["--simulate", "--no-warnings", "--no-playlist"])
         .args(["-f", "bestaudio/best", "--", url])

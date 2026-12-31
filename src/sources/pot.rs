@@ -118,11 +118,23 @@ fn remember(strategy: Strategy) {
     write_config();
 }
 
-/// yt-dlp arguments for a strategy, cookies and PO token provider included.
-pub fn args(strategy: Strategy) -> Vec<String> {
+/// Whether yt-dlp gets the browser login, and which copy of it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Login {
+    /// None: SoundCloud and everything that is not YouTube.
+    None,
+    /// A copy of its own for this run, which yt-dlp may rewrite.
+    Run,
+    /// The copy mpv's config points at.
+    Shared,
+}
+
+/// yt-dlp arguments for a strategy: the PO token provider, player clients, IPv4
+/// and, when `login` asks for it and the strategy uses cookies, the login.
+pub fn args(strategy: Strategy, login: Login) -> Vec<String> {
     let mut args = Vec::new();
-    if strategy.cookies {
-        args.extend(super::cookie_args());
+    if strategy.cookies && login != Login::None {
+        args.extend(super::cookie_args(login == Login::Shared));
     }
     if pot_ready() {
         args.extend([
@@ -150,7 +162,7 @@ pub fn args(strategy: Strategy) -> Vec<String> {
 /// Writes the current strategy as a yt-dlp config file for mpv's ytdl hook.
 pub fn write_config() -> Option<PathBuf> {
     let mut text = String::from("# Written by Tonal, rewritten when YouTube access changes\n");
-    let mut args = args(current()).into_iter().peekable();
+    let mut args = args(current(), Login::Shared).into_iter().peekable();
     while let Some(arg) = args.next() {
         text.push_str(&arg);
         if let Some(value) = args.next_if(|next| !next.starts_with("--")) {
@@ -407,7 +419,7 @@ async fn probe(url: &str, strategy: Strategy) -> Result<(), String> {
     if let Some(runtime) = super::js_runtime() {
         command.args(["--js-runtimes", runtime]);
     }
-    command.args(args(strategy)).args([
+    command.args(args(strategy, Login::Run)).args([
         "-J",
         "--no-playlist",
         "--no-warnings",
