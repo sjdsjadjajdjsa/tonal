@@ -2,6 +2,13 @@
 
 All notable changes to Tonal. Versions follow [Semantic Versioning](https://semver.org).
 
+## 0.12.10 - 2026-12-31
+
+### Fixed
+- **Songs YouTube wants a sign-in for now play without any setup.** Left empty, **Use browser login** makes Tonal look through your browsers, your default first, and use one that is really signed in to YouTube. It tries again at start and when YouTube asks for a sign-in, and Settings shows which one it chose, for example "Auto: Safari". Typing a browser there still wins.
+- **Safari and Helium work.** Safari's login can be read once you give Tonal Full Disk Access; if that is what's missing, Tonal says so once and opens the right System Settings page. Helium, Arc and Dia, which yt-dlp can't read, are read by Tonal itself: macOS asks once to let Tonal use the browser's key (choose Always Allow), and if you say no, Tonal quietly goes on to the next browser.
+- Only YouTube and Google cookies are ever used, kept in a private file only you can read, and only YouTube requests get them: SoundCloud and everything else never see your login.
+
 ## 0.12.9 - 2026-12-28
 
 ### Fixed
