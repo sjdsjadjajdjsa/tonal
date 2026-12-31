@@ -433,7 +433,7 @@ mod tests {
         });
         assert_eq!(
             calls.get(),
-            COOKIE_BROWSERS.len() + super::super::chromium::FAMILIES.len()
+            COOKIE_BROWSERS.len() + crate::sources::chromium::FAMILIES.len()
         );
     }
 
@@ -469,6 +469,13 @@ mod tests {
             println!(
                 "RESULT files {name}: {}",
                 cookie_files(name, Path::new(&home)).len()
+            );
+        }
+        for f in crate::sources::chromium::FAMILIES {
+            println!(
+                "RESULT export {}: {:?}",
+                f.name,
+                crate::sources::chromium::try_export(f, f.name)
             );
         }
         println!("RESULT default {:?}", default_browser());

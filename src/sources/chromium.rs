@@ -97,13 +97,18 @@ pub fn signed_in(name: &str, force: bool) -> bool {
     {
         return std::fs::read_to_string(path).is_ok_and(|t| has_login(&t));
     }
-    match imp::export(family, &file_path(name)) {
+    match try_export(family, name) {
         Ok(signed_in) => signed_in,
         Err(why) => {
             log::info!("Browser login: {name} skipped: {why}");
             false
         }
     }
+}
+
+/// Reads the browser's cookies into its file; why not, when it can't.
+pub fn try_export(family: &'static Family, name: &str) -> Result<bool, String> {
+    imp::export(family, &file_path(name))
 }
 
 fn has_login(text: &str) -> bool {
@@ -472,6 +477,15 @@ mod tests {
         assert!(lines.contains(&"www.youtube.com\tFALSE\t/\tFALSE\t0\tPREF\tx"));
         assert!(has_login(&text));
         assert!(!has_login(&text.replace("LOGIN_INFO", "OTHER")));
+    }
+
+    /// What a denied Keychain prompt looks like: the browser is skipped, quietly.
+    /// (Tests never reach the real Keychain, so this is the same path.)
+    #[test]
+    fn a_keychain_that_gives_no_key_just_skips_the_browser() {
+        for family in FAMILIES {
+            assert!(!signed_in(family.name, true), "{}", family.name);
+        }
     }
 
     #[test]
