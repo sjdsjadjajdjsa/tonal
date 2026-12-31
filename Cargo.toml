@@ -49,6 +49,10 @@ objc2-core-audio = "0.3"
 objc2-core-audio-types = "0.3"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFDictionary"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSObject", "NSString", "NSUUID", "NSValue"] }
+aes = "0.9.4"
+cbc = { version = "0.2.1", features = ["alloc"] }
+pbkdf2 = { version = "0.13.0", features = ["hmac"] }
+sha1 = "0.11.0"
 
 [target.'cfg(windows)'.dependencies]
 rusqlite = { version = "0.41", features = ["bundled"] }

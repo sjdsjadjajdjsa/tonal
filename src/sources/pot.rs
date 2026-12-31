@@ -121,10 +121,8 @@ fn remember(strategy: Strategy) {
 /// yt-dlp arguments for a strategy, cookies and PO token provider included.
 pub fn args(strategy: Strategy) -> Vec<String> {
     let mut args = Vec::new();
-    if strategy.cookies
-        && let Some(browser) = super::cookies_browser()
-    {
-        args.extend(["--cookies-from-browser".into(), browser]);
+    if strategy.cookies {
+        args.extend(super::cookie_args());
     }
     if pot_ready() {
         args.extend([

@@ -17,8 +17,44 @@ use std::sync::RwLock;
 static SETTING: RwLock<String> = RwLock::new(String::new());
 
 pub fn set_cookies_browser(browser: &str) {
+    let browser = browser.trim().to_lowercase();
     if let Ok(mut value) = SETTING.write() {
-        *value = browser.trim().to_lowercase();
+        *value = browser.clone();
+    }
+    refresh_in_background(&browser);
+}
+
+/// A browser yt-dlp can't read is read by Tonal into a cookie file: makes or
+/// renews it off the calling thread when it is missing or a day old.
+fn refresh_in_background(browser: &str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if super::chromium::family(browser).is_none()
+        || !super::chromium::stale(browser)
+        || BUSY.swap(true, Ordering::SeqCst)
+    {
+        return;
+    }
+    let browser = browser.to_string();
+    std::thread::spawn(move || {
+        super::chromium::signed_in(&browser, true);
+        BUSY.store(false, Ordering::SeqCst);
+    });
+}
+
+/// The yt-dlp arguments that hand it the browser login: its own reader for
+/// browsers it knows, else the cookie file Tonal wrote from the browser.
+pub fn cookie_args() -> Vec<String> {
+    let Some(browser) = cookies_browser() else {
+        return Vec::new();
+    };
+    if super::chromium::family(&browser).is_none() {
+        return vec!["--cookies-from-browser".into(), browser];
+    }
+    refresh_in_background(&browser);
+    match super::chromium::cookie_file(&browser) {
+        Some(path) => vec!["--cookies".into(), path.display().to_string()],
+        None => Vec::new(),
     }
 }
 
@@ -64,14 +100,17 @@ pub fn current_pick() -> Pick {
     if let Some(pick) = PICK.read().ok().and_then(|p| *p) {
         return pick;
     }
-    repick()
+    repick(false)
 }
 
-/// Looks again, e.g. after a sign-in failure or a new login in a browser.
-pub fn repick() -> Pick {
+/// Looks again, e.g. after a sign-in failure or a new login in a browser;
+/// `fresh` also reads the browsers Tonal exports itself anew.
+pub fn repick(fresh: bool) -> Pick {
     let id = default_browser();
-    let default = id.as_deref().and_then(ytdlp_browser);
-    let pick = pick(default, probe);
+    let default = id
+        .as_deref()
+        .and_then(|id| ytdlp_browser(id).or_else(|| super::chromium::family_for_id(id)));
+    let pick = pick(default, |name| probe(name, fresh));
     log::info!("Browser login: default browser {id:?}, picked {pick:?}");
     if let Ok(mut slot) = PICK.write() {
         *slot = Some(pick);
@@ -102,7 +141,10 @@ fn title(name: &str) -> String {
 fn pick(default: Option<&'static str>, probe: impl Fn(&str) -> Probe) -> Pick {
     let mut result = Pick::default();
     let mut seen: Vec<&str> = Vec::new();
-    for name in default.into_iter().chain(COOKIE_BROWSERS) {
+    let rest = COOKIE_BROWSERS
+        .into_iter()
+        .chain(super::chromium::FAMILIES.iter().map(|f| f.name));
+    for name in default.into_iter().chain(rest) {
         if seen.contains(&name) {
             continue;
         }
@@ -194,7 +236,14 @@ fn default_browser() -> Option<String> {
     None
 }
 
-fn probe(browser: &str) -> Probe {
+fn probe(browser: &str, fresh: bool) -> Probe {
+    if super::chromium::family(browser).is_some() {
+        return if super::chromium::signed_in(browser, fresh) {
+            Probe::SignedIn
+        } else {
+            Probe::No
+        };
+    }
     let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
         return Probe::No;
     };
@@ -382,7 +431,10 @@ mod tests {
             calls.set(calls.get() + 1);
             Probe::No
         });
-        assert_eq!(calls.get(), COOKIE_BROWSERS.len());
+        assert_eq!(
+            calls.get(),
+            COOKIE_BROWSERS.len() + super::super::chromium::FAMILIES.len()
+        );
     }
 
     #[test]
@@ -413,14 +465,14 @@ mod tests {
     fn real_pick_on_this_machine() {
         let home = std::env::var_os("HOME").unwrap();
         for name in COOKIE_BROWSERS {
-            println!("RESULT probe {name}: {:?}", probe(name));
+            println!("RESULT probe {name}: {:?}", probe(name, false));
             println!(
                 "RESULT files {name}: {}",
                 cookie_files(name, Path::new(&home)).len()
             );
         }
         println!("RESULT default {:?}", default_browser());
-        println!("RESULT pick {:?} label {:?}", repick(), auto_label());
+        println!("RESULT pick {:?} label {:?}", repick(false), auto_label());
     }
 
     #[test]

@@ -1,5 +1,6 @@
 mod audius;
 mod browser;
+mod chromium;
 pub mod download;
 pub mod local;
 mod pot;
@@ -12,7 +13,9 @@ pub mod ytdlp_setup;
 
 use crate::model::{AlbumPage, AlbumRef, ArtistPage, ArtistRef, SourceKind, Track};
 #[allow(unused_imports)]
-pub use browser::{auto_label, cookies_browser, current_pick, repick, set_cookies_browser};
+pub use browser::{
+    auto_label, cookie_args, cookies_browser, current_pick, repick, set_cookies_browser,
+};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -50,8 +53,11 @@ pub fn ytdl_raw_options() -> String {
     match pot::write_config() {
         Some(path) => options.push(format!("config-locations={}", path.display())),
         None => {
-            if let Some(browser) = cookies_browser() {
-                options.push(format!("cookies-from-browser={browser}"));
+            if let [flag, value] = cookie_args().as_slice() {
+                match flag.as_str() {
+                    "--cookies" => options.push(format!("cookies={value}")),
+                    _ => options.push(format!("cookies-from-browser={value}")),
+                }
             }
         }
     }

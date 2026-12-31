@@ -379,7 +379,7 @@ impl Controller {
         let this = self.clone();
         tokio::task::spawn_blocking(move || {
             let before = crate::sources::current_pick();
-            let pick = crate::sources::repick();
+            let pick = crate::sources::repick(signed_out);
             if pick != before {
                 this.player.refresh_ytdl_options();
             }
