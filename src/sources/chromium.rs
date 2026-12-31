@@ -121,9 +121,8 @@ mod imp {
             let _ = std::fs::remove_file(out);
             return Err("no cookie database".into());
         }
-        // Cookie names are not encrypted: skip the Keychain for a browser that
-        // is not signed in to YouTube.
-        if !databases.iter().any(|db| names_a_login(db)) {
+        // Skip the Keychain for a browser that is not signed in to YouTube.
+        if !databases.iter().any(|db| has_live_login(db)) {
             let _ = std::fs::remove_file(out);
             return Ok(false);
         }
@@ -182,22 +181,20 @@ mod imp {
         found
     }
 
-    /// True when the database (or its journal) holds a YouTube login cookie by name.
-    fn names_a_login(db: &Path) -> bool {
-        let wal = {
-            let mut p = db.as_os_str().to_owned();
-            p.push("-wal");
-            PathBuf::from(p)
+    /// True when a copy of the database holds a live YouTube login row. Host and
+    /// cookie names are not encrypted, so this needs no key: a Google-only login
+    /// or a deleted row never opens the Keychain.
+    fn has_live_login(db: &Path) -> bool {
+        let Ok((_scratch, conn)) = open_copy(db) else {
+            return false;
         };
-        [db, wal.as_path()].iter().any(|file| {
-            let mut bytes = Vec::new();
-            std::fs::File::open(file)
-                .and_then(|f| f.take(64 << 20).read_to_end(&mut bytes))
-                .is_ok()
-                && ["LOGIN_INFO", "SAPISID"]
-                    .iter()
-                    .any(|n| bytes.windows(n.len()).any(|w| w == n.as_bytes()))
-        })
+        conn.query_row(
+            "SELECT count(*) FROM cookies WHERE name IN ('LOGIN_INFO', 'SAPISID') \
+             AND (host_key = '.youtube.com' OR host_key = 'youtube.com' OR host_key LIKE '%.youtube.com')",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .is_ok_and(|n| n > 0)
     }
 
     /// A scratch folder that is gone when dropped, however the read ends.
@@ -228,10 +225,9 @@ mod imp {
 
     static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
-    /// The YouTube and Google cookies in `db`, decrypted. Works on a copy: the
-    /// browser may have the database open or locked. The key is already in hand,
-    /// so the copy lives for milliseconds, not through a Keychain prompt.
-    fn read_rows(db: &Path, key: &[u8; 16]) -> Result<Vec<Row>, String> {
+    /// Opens a copy of `db` (and its journal) in a scratch folder that is deleted
+    /// with the returned guard: the browser may have the database open or locked.
+    fn open_copy(db: &Path) -> Result<(Scratch, rusqlite::Connection), String> {
         let scratch = Scratch::new()?;
         let copy = scratch.0.join("db");
         std::fs::copy(db, &copy).map_err(|e| format!("copying the database: {e}"))?;
@@ -243,6 +239,14 @@ mod imp {
             let _ = std::fs::copy(from, to);
         }
         let conn = rusqlite::Connection::open(&copy).map_err(|e| e.to_string())?;
+        Ok((scratch, conn))
+    }
+
+    /// The YouTube and Google cookies in `db`, decrypted. Works on a copy: the
+    /// browser may have the database open or locked. The key is already in hand,
+    /// so the copy lives for milliseconds, not through a Keychain prompt.
+    fn read_rows(db: &Path, key: &[u8; 16]) -> Result<Vec<Row>, String> {
+        let (_scratch, conn) = open_copy(db)?;
         let mut stmt = conn
             .prepare(
                 "SELECT host_key, path, is_secure, is_httponly, expires_utc, name, value, encrypted_value \
@@ -544,6 +548,43 @@ mod imp {
             let ask = |_: &'static Family| -> Result<[u8; 16], String> {
                 panic!("the Keychain must not be asked")
             };
+            assert_eq!(export_in(&FAMILIES[0], &home, &ask, &out), Ok(false));
+            let _ = std::fs::remove_dir_all(&home);
+        }
+
+        #[test]
+        fn a_google_only_login_or_a_deleted_row_never_asks_the_keychain() {
+            let key = derive("x");
+            let ask = |_: &'static Family| -> Result<[u8; 16], String> {
+                panic!("the Keychain must not be asked")
+            };
+            // SAPISID on google.com only.
+            let home = fake_home("google", false, &key);
+            let db = home
+                .join(FAMILIES[0].profiles)
+                .join("Default")
+                .join("Cookies");
+            rusqlite::Connection::open(&db)
+                .unwrap()
+                .execute(
+                    "insert into cookies values('.google.com','/',1,1,13400000000000000,'SAPISID','',x'00')",
+                    [],
+                )
+                .unwrap();
+            let out = home.join("master.txt");
+            assert_eq!(export_in(&FAMILIES[0], &home, &ask, &out), Ok(false));
+            let _ = std::fs::remove_dir_all(&home);
+            // A login that was signed out (the row deleted, its name still in the file).
+            let home = fake_home("deleted", true, &key);
+            let db = home
+                .join(FAMILIES[0].profiles)
+                .join("Default")
+                .join("Cookies");
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute("delete from cookies where name = 'LOGIN_INFO'", [])
+                .unwrap();
+            drop(conn);
+            let out = home.join("master.txt");
             assert_eq!(export_in(&FAMILIES[0], &home, &ask, &out), Ok(false));
             let _ = std::fs::remove_dir_all(&home);
         }

@@ -182,7 +182,11 @@ impl Controller {
             self.player.set_audio_device(&settings.audio_device);
             self.player.set_replaygain(settings.replaygain);
             self.player.set_bit_perfect(settings.bit_perfect);
-            crate::sources::set_cookies_browser(&settings.youtube_cookies);
+            // Only a real change (also clearing the field, back to automatic)
+            // looks for a login again; saving the same value does nothing.
+            if crate::sources::set_cookies_browser(&settings.youtube_cookies) {
+                self.pick_browser(false);
+            }
             self.player.refresh_ytdl_options();
             let color = super::themes::accent(&settings);
             self.ui(move |w| {
@@ -371,17 +375,15 @@ impl Controller {
         });
     }
 
-    /// Looks again for a browser with a YouTube login (the Settings field only
-    /// overrides it). Runs at start and after a sign-in failure, off the UI
-    /// thread. Safari's file needs Full Disk Access: when that is all that is
-    /// missing, a one-time notice says so, with a button to the right page.
     /// Looks again for a browser with a working YouTube login (a browser set in
     /// Settings turns the probing off), then tells mpv. Runs at start and after
     /// a sign-in failure, in the background. Safari's file needs Full Disk
     /// Access: when that is all that is missing, a one-time notice says so.
     pub(super) fn pick_browser(&self, signed_out: bool) {
         let this = self.clone();
-        tokio::task::spawn_blocking(move || {
+        // A plain thread, not the runtime's blocking pool: quitting must not wait
+        // for a Keychain prompt that is still open.
+        std::thread::spawn(move || {
             let pick = crate::sources::repick(signed_out);
             crate::sources::refresh_config();
             this.player.refresh_ytdl_options();

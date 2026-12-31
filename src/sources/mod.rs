@@ -14,7 +14,9 @@ pub mod ytdlp_setup;
 
 use crate::model::{AlbumPage, AlbumRef, ArtistPage, ArtistRef, SourceKind, Track};
 #[allow(unused_imports)]
-pub use browser::{auto_label, cookie_args, cookies_browser, repick, set_cookies_browser};
+pub use browser::{
+    auto_label, cookies_browser, repick, run_copy, set_cookies_browser, shared_copy,
+};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -32,17 +34,17 @@ pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// yt-dlp with a JavaScript runtime and the YouTube access strategy that last
 /// worked (PO token provider, player clients, IPv4), and no login: for
 /// everything that is not YouTube.
-pub(crate) fn ytdlp() -> tokio::process::Command {
+pub(crate) fn ytdlp() -> Ytdlp {
     ytdlp_with(pot::Login::None)
 }
 
 /// Like `ytdlp()`, with the browser login (YouTube and Google cookies only).
-pub(crate) fn ytdlp_youtube() -> tokio::process::Command {
+pub(crate) fn ytdlp_youtube() -> Ytdlp {
     ytdlp_with(pot::Login::Run)
 }
 
 /// `ytdlp()`, with the login when `url` is a YouTube page or a search of it.
-pub(crate) fn ytdlp_for(url: &str) -> tokio::process::Command {
+pub(crate) fn ytdlp_for(url: &str) -> Ytdlp {
     if is_youtube(url) {
         ytdlp_youtube()
     } else {
@@ -67,16 +69,40 @@ pub fn refresh_config() {
     let _ = pot::write_config();
 }
 
-fn ytdlp_with(login: pot::Login) -> tokio::process::Command {
+/// A yt-dlp command and the copy of the login it was given: the copy is deleted
+/// when the command is dropped, so keep it until the run is over.
+pub(crate) struct Ytdlp {
+    command: tokio::process::Command,
+    _copy: Option<login::RunCopy>,
+}
+
+impl std::ops::Deref for Ytdlp {
+    type Target = tokio::process::Command;
+    fn deref(&self) -> &Self::Target {
+        &self.command
+    }
+}
+
+impl std::ops::DerefMut for Ytdlp {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.command
+    }
+}
+
+fn ytdlp_with(login: pot::Login) -> Ytdlp {
     let mut command = tokio::process::Command::new("yt-dlp");
     #[cfg(windows)]
     command.creation_flags(CREATE_NO_WINDOW);
     pot::prepare();
-    command.args(pot::args(pot::current(), login));
+    let (args, copy) = pot::args(pot::current(), login);
+    command.args(args);
     if let Some(runtime) = js_runtime() {
         command.args(["--js-runtimes", runtime]);
     }
-    command
+    Ytdlp {
+        command,
+        _copy: copy,
+    }
 }
 
 /// mpv's ytdl hook options, matching what ytdlp() passes on the command line.
@@ -88,8 +114,8 @@ pub fn ytdl_raw_options() -> String {
     match pot::write_config() {
         Some(path) => options.push(format!("config-locations={}", path.display())),
         None => {
-            if let [_, file] = cookie_args(true).as_slice() {
-                options.push(format!("cookies={file}"));
+            if let Some(file) = shared_copy() {
+                options.push(format!("cookies={}", file.display()));
             }
         }
     }

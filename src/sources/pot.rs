@@ -130,11 +130,27 @@ pub enum Login {
 }
 
 /// yt-dlp arguments for a strategy: the PO token provider, player clients, IPv4
-/// and, when `login` asks for it and the strategy uses cookies, the login.
-pub fn args(strategy: Strategy, login: Login) -> Vec<String> {
+/// and, when `login` asks for it and the strategy uses cookies, the login. For
+/// `Login::Run` the copy of the login comes back too: keep it until the command
+/// ends, it is deleted when dropped.
+pub fn args(strategy: Strategy, login: Login) -> (Vec<String>, Option<super::login::RunCopy>) {
     let mut args = Vec::new();
-    if strategy.cookies && login != Login::None {
-        args.extend(super::cookie_args(login == Login::Shared));
+    let mut copy = None;
+    if strategy.cookies {
+        match login {
+            Login::None => {}
+            Login::Run => {
+                if let Some(run) = super::run_copy() {
+                    args.extend(["--cookies".into(), run.path().display().to_string()]);
+                    copy = Some(run);
+                }
+            }
+            Login::Shared => {
+                if let Some(path) = super::shared_copy() {
+                    args.extend(["--cookies".into(), path.display().to_string()]);
+                }
+            }
+        }
     }
     if pot_ready() {
         args.extend([
@@ -156,13 +172,23 @@ pub fn args(strategy: Strategy, login: Login) -> Vec<String> {
     if strategy.ipv4 {
         args.push("--force-ipv4".into());
     }
-    args
+    (args, copy)
 }
+
+/// One writer of the config at a time (the player and the background login
+/// export both write it).
+static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static WRITES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Writes the current strategy as a yt-dlp config file for mpv's ytdl hook.
 pub fn write_config() -> Option<PathBuf> {
     let mut text = String::from("# Written by Tonal, rewritten when YouTube access changes\n");
-    let mut args = args(current(), Login::Shared).into_iter().peekable();
+    let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let (args, _) = args(current(), Login::Shared);
+    if !args.iter().any(|a| a == "--cookies") {
+        super::login::remove_shared();
+    }
+    let mut args = args.into_iter().peekable();
     while let Some(arg) = args.next() {
         text.push_str(&arg);
         if let Some(value) = args.next_if(|next| !next.starts_with("--")) {
@@ -174,7 +200,11 @@ pub fn write_config() -> Option<PathBuf> {
     let path = root().join("tonal.conf");
     std::fs::create_dir_all(root()).ok()?;
     if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
-        let tmp = path.with_extension("conf.tmp");
+        let tmp = path.with_extension(format!(
+            "conf.tmp-{}-{}",
+            std::process::id(),
+            WRITES.fetch_add(1, Ordering::Relaxed)
+        ));
         std::fs::write(&tmp, &text).ok()?;
         if std::fs::rename(&tmp, &path).is_err() {
             std::fs::write(&path, &text).ok()?;
@@ -419,7 +449,8 @@ async fn probe(url: &str, strategy: Strategy) -> Result<(), String> {
     if let Some(runtime) = super::js_runtime() {
         command.args(["--js-runtimes", runtime]);
     }
-    command.args(args(strategy, Login::Run)).args([
+    let (login_args, _login_copy) = args(strategy, Login::Run);
+    command.args(login_args).args([
         "-J",
         "--no-playlist",
         "--no-warnings",

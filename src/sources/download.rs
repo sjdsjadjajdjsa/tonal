@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::Command,
     sync::mpsc::UnboundedSender,
 };
 
@@ -67,7 +66,7 @@ async fn remove_stale_temps(dir: &Path) {
     }
 }
 
-fn download_command(url: &str, dir: &Path, temp: &Path, artwork: bool) -> Command {
+fn download_command(url: &str, dir: &Path, temp: &Path, artwork: bool) -> super::Ytdlp {
     let mut child = super::ytdlp_for(url);
     child.args(["-x", "--audio-format", "opus", "--embed-metadata"]);
     if artwork {
@@ -103,7 +102,9 @@ async fn download_attempt(
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed),
     ));
-    let mut child = download_command(&track.play_url, dir, &temp, artwork).spawn()?;
+    // Kept to the end: the login copy it carries goes when the download is over.
+    let mut command = download_command(&track.play_url, dir, &temp, artwork);
+    let mut child = command.spawn()?;
     #[cfg(windows)]
     crate::job::adopt(child.raw_handle());
     let stdout = child.stdout.take().context("yt-dlp stdout unavailable")?;

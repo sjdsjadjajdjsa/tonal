@@ -18,8 +18,43 @@ static SETTING: RwLock<String> = RwLock::new(String::new());
 static PICK: RwLock<Option<Pick>> = RwLock::new(None);
 /// Held by every probe and export: one at a time, so one Keychain prompt at most.
 static GATE: Mutex<()> = Mutex::new(());
-/// The last background refresh tried, so a browser that fails is not retried in a loop.
-static LAST_TRY: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+/// Browsers whose export failed or was denied: not tried again until Tonal
+/// restarts or the browser setting really changes, so a denied Keychain prompt
+/// is never asked twice and a settings save never asks.
+static FAILED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// Browsers a background refresh was started for, once per run.
+static TRIED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn failed(name: &str) -> bool {
+    FAILED.lock().is_ok_and(|f| f.iter().any(|n| n == name))
+}
+
+fn remember_failure(name: &str) {
+    if let Ok(mut f) = FAILED.lock()
+        && !f.iter().any(|n| n == name)
+    {
+        f.push(name.to_string());
+    }
+}
+
+fn clear_failure(name: &str) {
+    if let Ok(mut f) = FAILED.lock() {
+        f.retain(|n| n != name);
+    }
+    if let Ok(mut t) = TRIED.lock() {
+        t.retain(|n| n != name);
+    }
+}
+
+/// Browsers whose cookies are encrypted with a Keychain (or similar) key: a
+/// failed read of one of these may be a refused prompt.
+fn uses_keychain(name: &str) -> bool {
+    chromium::is_family(name)
+        || [
+            "chrome", "brave", "edge", "chromium", "opera", "vivaldi", "whale",
+        ]
+        .contains(&name)
+}
 
 fn gate() -> MutexGuard<'static, ()> {
     GATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -29,17 +64,25 @@ fn setting() -> String {
     SETTING.read().map(|v| v.clone()).unwrap_or_default()
 }
 
-/// Sets the browser from Settings. A browser typed there is read at once, in
-/// the background.
-pub fn set_cookies_browser(browser: &str) {
+/// Sets the browser from Settings. Returns true when it really changed (the old
+/// browser's login is deleted, the new one is tried afresh and read in the
+/// background); saving the same value again does nothing.
+pub fn set_cookies_browser(browser: &str) -> bool {
     let browser = browser.trim().to_lowercase();
-    if let Ok(mut value) = SETTING.write() {
-        *value = browser.clone();
+    let old = match SETTING.write() {
+        Ok(mut value) => std::mem::replace(&mut *value, browser.clone()),
+        Err(_) => return false,
+    };
+    if old == browser {
+        return false;
     }
-    if let Ok(mut last) = LAST_TRY.lock() {
-        *last = None;
+    if !old.is_empty() {
+        login::forget(&old);
     }
+    login::remove_shared();
+    clear_failure(&browser);
     refresh_in_background(&browser);
+    true
 }
 
 /// The browser the login comes from: the one set in Settings, else the one the
@@ -50,37 +93,35 @@ pub fn cookies_browser() -> Option<String> {
         .or_else(|| last_pick().and_then(|p| p.browser).map(String::from))
 }
 
-/// The yt-dlp arguments that hand it the login: a copy of Tonal's own file with
-/// only the YouTube and Google cookies. `shared` is the copy mpv's config
-/// points at; otherwise each run gets its own, which yt-dlp may rewrite.
-pub fn cookie_args(shared: bool) -> Vec<String> {
-    let Some(browser) = cookies_browser() else {
-        return Vec::new();
-    };
+/// A copy of the login for one yt-dlp command (only the YouTube and Google
+/// cookies); it is deleted when the command's guard is dropped.
+pub fn run_copy() -> Option<login::RunCopy> {
+    let browser = cookies_browser()?;
     refresh_in_background(&browser);
-    match login::private_copy(&browser, shared) {
-        Some(path) => vec!["--cookies".into(), path.display().to_string()],
-        None => Vec::new(),
-    }
+    login::run_copy(&browser)
+}
+
+/// The copy mpv's yt-dlp config points at.
+pub fn shared_copy() -> Option<PathBuf> {
+    let browser = cookies_browser()?;
+    refresh_in_background(&browser);
+    login::shared_copy(&browser)
 }
 
 /// Renews the browser's file when it is missing or a day old, off the calling
-/// thread and at most once every ten minutes.
+/// thread, once per run and browser (a failure is remembered, see `FAILED`).
 fn refresh_in_background(browser: &str) {
-    if browser.is_empty() || !login::stale(browser) {
+    if cfg!(test) || browser.is_empty() || !login::stale(browser) || failed(browser) {
         return;
     }
     {
-        let Ok(mut last) = LAST_TRY.lock() else {
+        let Ok(mut tried) = TRIED.lock() else {
             return;
         };
-        let recent = last.as_ref().is_some_and(|(name, at)| {
-            name == browser && at.elapsed() < std::time::Duration::from_secs(600)
-        });
-        if recent {
+        if tried.iter().any(|n| n == browser) {
             return;
         }
-        *last = Some((browser.to_string(), std::time::Instant::now()));
+        tried.push(browser.to_string());
     }
     let browser = browser.to_string();
     std::thread::spawn(move || {
@@ -127,7 +168,7 @@ pub fn repick(fresh: bool) -> Pick {
     let set = setting();
     if !set.is_empty() {
         ensure(&set, fresh);
-        login::sweep_masters(Some(&set));
+        login::sweep_masters(all_browsers(), Some(&set));
         return last_pick().unwrap_or_default();
     }
     let id = default_browser();
@@ -139,8 +180,12 @@ pub fn repick(fresh: bool) -> Pick {
     if let Ok(mut slot) = PICK.write() {
         *slot = Some(pick);
     }
-    login::sweep_masters(pick.browser);
+    login::sweep_masters(all_browsers(), pick.browser);
     pick
+}
+
+fn all_browsers() -> impl Iterator<Item = &'static str> {
+    COOKIE_BROWSERS.into_iter().chain(chromium::names())
 }
 
 /// "Auto: Safari" for Settings, once the pick has been made (never looks itself).
@@ -192,32 +237,47 @@ fn pick(default: Option<&'static str>, probe: impl Fn(&str) -> Probe) -> Pick {
 }
 
 /// Makes sure `name`'s file is current and holds a YouTube sign-in. Needs the
-/// gate. Renews it when it is a day old or `force`d; on any failure the file is
-/// removed and the browser counts as signed out. Never panics, never waits
-/// past a minute.
+/// gate. Renews it when it is a day old or `force`d; a failure removes the file,
+/// counts the browser as signed out and is remembered (see `FAILED`) so the
+/// Keychain is not asked twice. Never panics, never waits past a minute.
 fn ensure(name: &str, force: bool) -> bool {
+    let export = |name: &str| {
+        if chromium::is_family(name) {
+            chromium::export(name)
+        } else {
+            login::export_with_ytdlp(name)
+        }
+    };
+    ensure_with(name, force, &export)
+}
+
+fn ensure_with(name: &str, force: bool, export: &dyn Fn(&str) -> Result<bool, String>) -> bool {
     if !force
         && !login::stale(name)
         && let Some(file) = login::master_file(name)
     {
         return std::fs::read_to_string(file).is_ok_and(|t| login::has_login(&t));
     }
-    let exported = if chromium::is_family(name) {
-        chromium::export(name)
-    } else {
-        login::export_with_ytdlp(name)
-    };
-    match exported {
-        Ok(signed_in) => {
-            if signed_in {
-                // mpv's copy follows the new login.
-                let _ = super::pot::write_config();
+    if failed(name) {
+        return false;
+    }
+    match export(name) {
+        Ok(true) => {
+            // mpv's copy follows the new login.
+            let _ = super::pot::write_config();
+            true
+        }
+        Ok(false) => {
+            login::forget(name);
+            if uses_keychain(name) {
+                remember_failure(name);
             }
-            signed_in
+            false
         }
         Err(why) => {
             log::info!("Browser login: {name} skipped: {why}");
             login::forget(name);
+            remember_failure(name);
             false
         }
     }
@@ -245,7 +305,8 @@ fn probe(name: &str, fresh: bool) -> Probe {
 
 /// yt-dlp's name for a browser, from its macOS bundle id, Linux desktop file
 /// or Windows ProgId ("com.google.Chrome", "firefox.desktop", "ChromeHTML").
-/// None for browsers yt-dlp cannot read (Helium, Arc, Zen...).
+/// None for browsers yt-dlp has no name for (Helium, Arc, Zen...); Tonal reads
+/// Helium, Arc and Dia itself (chromium.rs), the others are not supported.
 pub(super) fn ytdlp_browser(id: &str) -> Option<&'static str> {
     let id = id.to_lowercase();
     let table: [(&str, &str); 10] = [
@@ -560,6 +621,56 @@ mod tests {
         assert_eq!(ytdlp_browser("firefox.desktop"), Some("firefox"));
         assert_eq!(ytdlp_browser("MSEdgeHTM"), Some("edge"));
         assert_eq!(ytdlp_browser("net.imput.helium"), None);
+    }
+
+    #[test]
+    fn a_failed_export_is_not_tried_again_until_the_browser_changes() {
+        let calls = std::cell::Cell::new(0);
+        let deny = |_: &str| {
+            calls.set(calls.get() + 1);
+            Err("denied".to_string())
+        };
+        assert!(set_cookies_browser("failtest-a"));
+        // Four settings saves and three sign-in failures: one attempt.
+        for _ in 0..7 {
+            assert!(!ensure_with("failtest-a", true, &deny));
+            assert!(!set_cookies_browser("failtest-a"));
+        }
+        assert_eq!(calls.get(), 1);
+        assert!(failed("failtest-a"));
+        assert!(!ensure_with("failtest-a", true, &deny));
+        assert_eq!(calls.get(), 1);
+        // Another browser and back: the user changed it, so it may ask once more.
+        assert!(set_cookies_browser("failtest-b"));
+        assert!(set_cookies_browser("failtest-a"));
+        assert!(!failed("failtest-a"));
+        assert!(!ensure_with("failtest-a", true, &deny));
+        assert_eq!(calls.get(), 2);
+        set_cookies_browser("");
+    }
+
+    #[test]
+    fn a_signed_out_browser_that_needs_no_keychain_is_asked_again() {
+        let calls = std::cell::Cell::new(0);
+        let out = |_: &str| {
+            calls.set(calls.get() + 1);
+            Ok(false)
+        };
+        for _ in 0..3 {
+            assert!(!ensure_with("failtest-firefoxlike", true, &out));
+        }
+        assert_eq!(calls.get(), 3);
+        // A browser behind a Keychain key that reads empty is remembered.
+        let calls = std::cell::Cell::new(0);
+        let empty = |_: &str| {
+            calls.set(calls.get() + 1);
+            Ok(false)
+        };
+        for _ in 0..3 {
+            assert!(!ensure_with("brave", true, &empty));
+        }
+        assert_eq!(calls.get(), 1);
+        clear_failure("brave");
     }
 
     #[test]

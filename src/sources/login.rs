@@ -1,15 +1,22 @@
 //! Tonal's own copy of a browser's YouTube login. For every browser the login is
 //! exported once into a private Netscape file holding only the YouTube and
-//! Google rows ("master"), so no other site's cookie (SoundCloud...) ever leaves
-//! the browser. yt-dlp never touches the master: each run gets a throwaway copy,
-//! because yt-dlp rewrites a cookie file it is given.
+//! Google rows (the "master"), so no other site's cookie (SoundCloud...) ever
+//! leaves the browser. yt-dlp never touches the master: each command gets a
+//! throwaway copy that is deleted when the command ends (yt-dlp rewrites a
+//! cookie file it is given), and mpv's config points at one shared copy.
+//!
+//! Every delete here first checks that the folder is a plain folder of ours (not
+//! a symlink) and only removes file names Tonal itself makes.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
+/// One writer of mpv's copy at a time.
+static SHARED: Mutex<()> = Mutex::new(());
 
 fn next() -> u32 {
     COUNTER.fetch_add(1, Ordering::Relaxed)
@@ -28,8 +35,15 @@ pub fn dir() -> PathBuf {
     }
 }
 
-/// The folder, made if needed, and only if it is a plain folder of ours: never a
-/// symlink, and owner-only whatever it was before.
+/// The folder if it exists and is a plain folder: never a symlink. Every delete
+/// goes through this.
+fn safe_dir() -> Option<PathBuf> {
+    let dir = dir();
+    let meta = std::fs::symlink_metadata(&dir).ok()?;
+    (meta.is_dir() && !meta.file_type().is_symlink()).then_some(dir)
+}
+
+/// The folder, made if needed, owner-only whatever it was before.
 pub fn ensure_dir() -> std::io::Result<PathBuf> {
     let dir = dir();
     match std::fs::symlink_metadata(&dir) {
@@ -61,6 +75,7 @@ pub fn master(name: &str) -> PathBuf {
 }
 
 pub fn master_file(name: &str) -> Option<PathBuf> {
+    safe_dir()?;
     Some(master(name)).filter(|p| p.is_file())
 }
 
@@ -73,8 +88,11 @@ pub fn stale(name: &str) -> bool {
         .is_none_or(|age| age > Duration::from_secs(24 * 3600))
 }
 
+/// Deletes one browser's master.
 pub fn forget(name: &str) {
-    let _ = std::fs::remove_file(master(name));
+    if safe_dir().is_some() {
+        let _ = std::fs::remove_file(master(name));
+    }
 }
 
 /// Writes `text` to `path` for the owner only, all at once.
@@ -99,63 +117,125 @@ pub fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     result
 }
 
-/// A copy of the master for yt-dlp to use and rewrite: a fresh file for each
-/// run, or (`shared`) the one mpv's yt-dlp config points at.
-pub fn private_copy(name: &str, shared: bool) -> Option<PathBuf> {
+/// A copy of the master for one yt-dlp command to use and rewrite. It lives as
+/// long as the command and is deleted with it.
+pub struct RunCopy(PathBuf);
+
+impl RunCopy {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for RunCopy {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+pub fn run_copy(name: &str) -> Option<RunCopy> {
     let text = std::fs::read_to_string(master_file(name)?).ok()?;
-    let dir = ensure_dir().ok()?;
-    let target = if shared {
-        dir.join("mpv.txt")
-    } else {
-        dir.join(format!("run-{}-{}.txt", std::process::id(), next()))
-    };
+    let target = ensure_dir()
+        .ok()?
+        .join(format!("run-{}-{}.txt", std::process::id(), next()));
+    write_private(&target, &text).ok()?;
+    Some(RunCopy(target))
+}
+
+fn shared_path() -> PathBuf {
+    dir().join("mpv.txt")
+}
+
+/// The one copy mpv's yt-dlp config points at, written from the master safely
+/// (one writer, replaced in one step). yt-dlp rewrites it when it exits, so the
+/// next write repairs whatever a parallel run left.
+pub fn shared_copy(name: &str) -> Option<PathBuf> {
+    let _lock = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    let text = std::fs::read_to_string(master_file(name)?).ok()?;
+    ensure_dir().ok()?;
+    let target = shared_path();
     write_private(&target, &text).ok()?;
     Some(target)
 }
 
-/// Removes what a crashed or finished run left: copies and temp files from
-/// before, throwaway copies older than an hour.
+/// Deletes mpv's copy: there is no login to give it.
+pub fn remove_shared() {
+    let _lock = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if safe_dir().is_some() {
+        let _ = std::fs::remove_file(shared_path());
+    }
+}
+
+/// The process id in the name of a file or folder Tonal makes for one run
+/// (`run-<pid>-<n>.txt`, `dump-<pid>-<n>.txt`, `copy-<pid>-<n>`,
+/// `<name>.tmp-<pid>-<n>`).
+fn run_pid(name: &str) -> Option<u32> {
+    let rest = ["run-", "dump-", "copy-"]
+        .iter()
+        .find_map(|p| name.strip_prefix(p))
+        .or_else(|| name.split_once(".tmp-").map(|(_, rest)| rest))?;
+    rest.split(['-', '.']).next()?.parse().ok()
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn process_alive(pid: u32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    unsafe {
+        libc::kill(pid as i32, 0) == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn process_alive(_: u32) -> bool {
+    false
+}
+
+/// Removes what a crashed or finished run left: files and folders of processes
+/// that no longer run, and this process's own that are over an hour old.
 pub fn sweep() {
-    let Ok(entries) = std::fs::read_dir(dir()) else {
+    let Some(dir) = safe_dir() else { return };
+    let Ok(entries) = std::fs::read_dir(&dir) else {
         return;
     };
+    let own = std::process::id();
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let limit = if name.starts_with("run-") {
-            Duration::from_secs(3600)
-        } else if name.starts_with("copy-") || name.starts_with("dump-") || name.contains(".tmp-") {
-            Duration::from_secs(300)
-        } else {
-            continue;
-        };
+        let Some(pid) = run_pid(&name) else { continue };
         let old = entry
             .metadata()
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| SystemTime::now().duration_since(t).ok())
-            .is_some_and(|age| age > limit);
-        if old {
-            let path = entry.path();
-            if path.is_dir() {
-                let _ = std::fs::remove_dir_all(path);
-            } else {
-                let _ = std::fs::remove_file(path);
-            }
+            .is_some_and(|age| age > Duration::from_secs(3600));
+        let gone = if pid == own {
+            old
+        } else {
+            !process_alive(pid) && (cfg!(any(target_os = "linux", target_os = "macos")) || old)
+        };
+        if !gone {
+            continue;
+        }
+        let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if meta.is_dir() && !meta.file_type().is_symlink() {
+            let _ = std::fs::remove_dir_all(entry.path());
+        } else {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
 }
 
-/// Deletes the masters of every browser but `keep`: a login nobody uses is not kept.
-pub fn sweep_masters(keep: Option<&str>) {
-    let keep = keep.map(|k| format!("{}.txt", slug(k)));
-    let Ok(entries) = std::fs::read_dir(dir()) else {
+/// Deletes the masters of the `known` browsers except `keep`: a login nobody
+/// uses is not kept. Nothing else in the folder is touched.
+pub fn sweep_masters<'a>(known: impl IntoIterator<Item = &'a str>, keep: Option<&str>) {
+    if safe_dir().is_none() {
         return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let is_master = name.ends_with(".txt") && !name.starts_with("run-") && name != "mpv.txt";
-        if is_master && keep.as_deref() != Some(name.as_str()) {
-            let _ = std::fs::remove_file(entry.path());
+    }
+    for name in known {
+        if keep != Some(name) {
+            let _ = std::fs::remove_file(master(name));
         }
     }
 }
@@ -205,13 +285,23 @@ pub fn has_login(text: &str) -> bool {
 /// Google cookies as the master. yt-dlp saves the whole jar it loaded to the
 /// `--cookies` file even when the request fails, so the request goes nowhere.
 pub fn export_with_ytdlp(name: &str) -> Result<bool, String> {
+    export_with(Path::new("yt-dlp"), name, Duration::from_secs(60))
+}
+
+fn export_with(program: &Path, name: &str, limit: Duration) -> Result<bool, String> {
     let dir = ensure_dir().map_err(|e| e.to_string())?;
     let dump = dir.join(format!("dump-{}-{}.txt", std::process::id(), next()));
-    let mut command = std::process::Command::new("yt-dlp");
+    let mut command = std::process::Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(super::CREATE_NO_WINDOW);
+    }
+    // Its own process group: a timeout must also stop the `security` it started.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
     }
     command
         .args(["--cookies-from-browser", name, "--cookies"])
@@ -225,12 +315,11 @@ pub fn export_with_ytdlp(name: &str) -> Result<bool, String> {
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() < Duration::from_secs(30) => {
+            Ok(None) if started.elapsed() < limit => {
                 std::thread::sleep(Duration::from_millis(50));
             }
             _ => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_group(&mut child);
                 break;
             }
         }
@@ -248,6 +337,17 @@ pub fn export_with_ytdlp(name: &str) -> Result<bool, String> {
     }
 }
 
+/// Stops the child and everything it started.
+fn kill_group(child: &mut std::process::Child) {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    // SAFETY: a negative pid signals the child's own process group, made above.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,6 +358,12 @@ mod tests {
 .soundcloud.com\tTRUE\t/\tTRUE\t1900000000\tsc_anonymous_id\tzz\n\
 .google.com\tTRUE\t/\tTRUE\t1900000000\tSID\tg1\n\
 notgoogle.com\tFALSE\t/\tFALSE\t0\tx\ty\n";
+
+    fn fresh_dir() -> PathBuf {
+        let _ = std::fs::remove_dir_all(dir());
+        let _ = std::fs::remove_file(dir());
+        ensure_dir().unwrap()
+    }
 
     #[test]
     fn the_filter_keeps_only_youtube_and_google() {
@@ -286,38 +392,165 @@ notgoogle.com\tFALSE\t/\tFALSE\t0\tx\ty\n";
     }
 
     #[test]
-    fn copies_are_private_and_separate_from_the_master() {
-        let name = "copytest";
-        std::fs::create_dir_all(ensure_dir().unwrap()).unwrap();
-        write_private(&master(name), &filter(JAR)).unwrap();
-        let a = private_copy(name, false).unwrap();
-        let b = private_copy(name, false).unwrap();
-        assert_ne!(a, b);
-        std::fs::write(&a, "rewritten by yt-dlp").unwrap();
-        assert_eq!(std::fs::read_to_string(&b).unwrap(), filter(JAR));
-        assert_eq!(std::fs::read_to_string(master(name)).unwrap(), filter(JAR));
+    fn a_copy_lives_as_long_as_its_command_and_is_private() {
+        fresh_dir();
+        write_private(&master("copytest"), &filter(JAR)).unwrap();
+        let a = run_copy("copytest").unwrap();
+        let b = run_copy("copytest").unwrap();
+        assert_ne!(a.path(), b.path());
+        std::fs::write(a.path(), "rewritten by yt-dlp").unwrap();
+        assert_eq!(std::fs::read_to_string(b.path()).unwrap(), filter(JAR));
+        assert_eq!(
+            std::fs::read_to_string(master("copytest")).unwrap(),
+            filter(JAR)
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode(&b), 0o600);
+            assert_eq!(mode(b.path()), 0o600);
             assert_eq!(mode(&dir()), 0o700);
         }
-        assert!(!stale(name));
-        sweep_masters(None);
-        assert!(master_file(name).is_none());
+        let (pa, pb) = (a.path().to_path_buf(), b.path().to_path_buf());
+        drop(a);
+        assert!(!pa.exists() && pb.exists());
+        drop(b);
+        assert!(!pb.exists());
+        // Fifty runs leave nothing behind.
+        let copies: Vec<_> = (0..50).filter_map(|_| run_copy("copytest")).collect();
+        assert_eq!(copies.len(), 50);
+        drop(copies);
+        let left = std::fs::read_dir(dir())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("run-"))
+            .count();
+        assert_eq!(left, 0);
+        assert!(!stale("copytest"));
     }
 
     #[test]
-    fn the_folder_must_be_a_plain_folder() {
-        #[cfg(unix)]
-        {
-            let _ = std::fs::remove_dir_all(dir());
-            std::os::unix::fs::symlink(std::env::temp_dir(), dir()).unwrap();
-            assert!(ensure_dir().is_err());
-            std::fs::remove_file(dir()).unwrap();
-            assert!(ensure_dir().is_ok());
+    fn mpvs_copy_is_its_own_and_goes_when_there_is_no_login() {
+        fresh_dir();
+        write_private(&master("mpvtest"), &filter(JAR)).unwrap();
+        let shared = shared_copy("mpvtest").unwrap();
+        assert!(shared.ends_with("mpv.txt"));
+        assert_eq!(std::fs::read_to_string(&shared).unwrap(), filter(JAR));
+        remove_shared();
+        assert!(!shared.exists());
+    }
+
+    #[test]
+    fn sweeping_removes_other_browsers_logins_only_by_known_name() {
+        let d = fresh_dir();
+        for n in ["chrome", "brave"] {
+            write_private(&master(n), "x").unwrap();
         }
+        std::fs::write(d.join("notes.txt"), "mine").unwrap();
+        sweep_masters(["chrome", "brave"], Some("brave"));
+        assert!(!master("chrome").exists() && master("brave").exists());
+        assert!(d.join("notes.txt").exists());
+    }
+
+    #[test]
+    fn leftovers_of_dead_processes_are_swept_and_live_ones_kept() {
+        let d = fresh_dir();
+        let dead = 4_000_000_000u32;
+        for name in [
+            format!("dump-{dead}-1.txt"),
+            format!("run-{dead}-2.txt"),
+            format!("chrome.tmp-{dead}-3"),
+        ] {
+            std::fs::write(d.join(name), "login").unwrap();
+        }
+        std::fs::create_dir(d.join(format!("copy-{dead}-4"))).unwrap();
+        let own = format!("run-{}-9.txt", std::process::id());
+        std::fs::write(d.join(&own), "live").unwrap();
+        std::fs::write(d.join("notes.txt"), "mine").unwrap();
+        sweep();
+        let left: Vec<String> = std::fs::read_dir(&d)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(left.contains(&own) && left.contains(&"notes.txt".to_string()));
+    }
+
+    /// The review's repro: the cache folder is a symlink to somewhere else.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlinked_folder_is_never_swept_or_written() {
+        let target = std::env::temp_dir().join(format!("tonal-test-target-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&target);
+        std::fs::create_dir_all(&target).unwrap();
+        for n in ["notes.txt", "chrome.txt", "mpv.txt", "run-4000000000-1.txt"] {
+            std::fs::write(target.join(n), "mine").unwrap();
+        }
+        let _ = std::fs::remove_dir_all(dir());
+        let _ = std::fs::remove_file(dir());
+        std::os::unix::fs::symlink(&target, dir()).unwrap();
+        sweep();
+        sweep_masters(["chrome", "brave"], None);
+        forget("chrome");
+        remove_shared();
+        assert!(run_copy("chrome").is_none() && shared_copy("chrome").is_none());
+        assert!(ensure_dir().is_err());
+        for n in ["notes.txt", "chrome.txt", "mpv.txt", "run-4000000000-1.txt"] {
+            assert!(target.join(n).exists(), "{n} was deleted");
+        }
+        let _ = std::fs::remove_file(dir());
+        let _ = std::fs::remove_dir_all(&target);
+        assert!(ensure_dir().is_ok());
+    }
+
+    /// The review's repro: a fake yt-dlp that starts a child (like the `security`
+    /// prompt) and hangs. The timeout must stop both.
+    #[cfg(all(unix, any(target_os = "linux", target_os = "macos")))]
+    #[test]
+    fn a_timeout_stops_yt_dlp_and_what_it_started() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = fresh_dir();
+        let pidfile = d.join("child.pid");
+        let script = d.join("fake-yt-dlp");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nsleep 300 &\necho $! > '{}'\nsleep 300\n",
+                pidfile.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        // A parallel test's fork can briefly hold the script open ("Text file busy").
+        let mut result = export_with(&script, "fake", Duration::from_millis(700));
+        for _ in 0..20 {
+            if !result.as_ref().is_err_and(|e| e.contains("busy")) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            result = export_with(&script, "fake", Duration::from_millis(700));
+        }
+        assert!(result.is_err(), "{result:?}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let child: u32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut waited = 0;
+        while process_alive(child) && waited < 40 {
+            std::thread::sleep(Duration::from_millis(50));
+            waited += 1;
+        }
+        assert!(!process_alive(child), "the child kept running");
+        let left = std::fs::read_dir(&d)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("dump-"))
+            .count();
+        assert_eq!(left, 0);
     }
 
     /// Real yt-dlp reading a made-up Firefox profile: no real browser, no
@@ -343,6 +576,6 @@ notgoogle.com\tFALSE\t/\tFALSE\t0\tx\ty\n";
             "{kept}"
         );
         let _ = std::fs::remove_dir_all(&profile);
-        sweep_masters(None);
+        forget(&name);
     }
 }
